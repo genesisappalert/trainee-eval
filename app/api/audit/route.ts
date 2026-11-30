@@ -91,7 +91,22 @@ function formatHumanNarrative(
         summary: `Provisioned supervisor profile for ${meta.name || targetName} (Staff ID: ${meta.staffId || 'N/A'}). Generated access code.`,
       };
 
+    case 'supervisor_promoted_to_root':
+      return {
+        actionLabel: 'Upgraded Supervisor to Root',
+        category: 'governance',
+        summary: `Upgraded supervisor ${meta.name || targetName || 'User'} (Staff ID: ${meta.staffId || 'N/A'}) to Root (Superadmin) privileges.`,
+      };
+
+    case 'supervisor_root_revoked':
+      return {
+        actionLabel: 'Revoked Supervisor Root',
+        category: 'governance',
+        summary: `Revoked Root (Superadmin) privileges from ${meta.name || targetName || 'User'} (Staff ID: ${meta.staffId || 'N/A'}).`,
+      };
+
     case 'supervisor_code_regenerated':
+    case 'supervisor_access_code_regenerated':
       return {
         actionLabel: 'Regenerated Access Code',
         category: 'supervisors',

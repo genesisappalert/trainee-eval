@@ -18,6 +18,13 @@ export async function GET(request: NextRequest) {
     }
 
     await connectDB();
+    const callerId = session.user.id;
+    const dbCaller = callerId ? await User.findById(callerId).select('roles') : null;
+    const callerRoles = dbCaller
+      ? Array.from(dbCaller.roles).map(String)
+      : (((session.user as { roles?: string[] }).roles) || []);
+    const callerIsSuperAdmin = callerRoles.includes('superadmin');
+
     const supervisors = await User.find({ roles: 'supervisor' })
       .select('-passwordHash')
       .sort({ name: 1 });
@@ -42,6 +49,7 @@ export async function GET(request: NextRequest) {
           email: s.email,
           department: s.department,
           location: s.location,
+          roles: Array.from(s.roles || []).map(String),
           accessCode: s.accessCode || null,
           active: s.active,
           lockedUntil: s.lockedUntil,
@@ -53,7 +61,7 @@ export async function GET(request: NextRequest) {
       })
     );
 
-    return NextResponse.json({ supervisors: enriched });
+    return NextResponse.json({ supervisors: enriched, callerIsSuperAdmin });
   } catch (error: any) {
     console.error('Error fetching supervisors:', error);
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
