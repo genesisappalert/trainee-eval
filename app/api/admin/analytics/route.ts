@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import mongoose from 'mongoose';
 import { auth } from '@/lib/auth';
 import connectDB from '@/lib/db';
-import { Cycle, Appraisal, SupervisorSheet, RosterEntry } from '@/lib/models';
+import { Cycle, Appraisal, SupervisorSheet } from '@/lib/models';
 
 const SUPERVISOR_COMPETENCIES = [
   { id: 's_r1', cid: 's_c1', shortLabel: 'KPIs & Deadlines', fullLabel: 'Independently meets KPIs, operational goals & deadlines' },
@@ -72,22 +72,17 @@ export async function GET(request: NextRequest) {
     }
 
     const appraisalFilter: Record<string, any> = { voidedAt: null };
-    const rosterFilter: Record<string, any> = {};
     if (selectedCycle) {
       appraisalFilter.cycleId = selectedCycle._id;
-      rosterFilter.cycleId = selectedCycle._id;
     }
 
-    const [appraisals, rosterCount] = await Promise.all([
-      Appraisal.find(appraisalFilter)
-        .populate('cycleId', 'name slug cohort status traineeDeadline supervisorDeadline')
-        .populate('supervisorId', 'name staffId email department location')
-        .populate('traineeSheetId')
-        .populate('supervisorSheetId')
-        .sort({ traineeName: 1 })
-        .lean(),
-      RosterEntry.countDocuments(rosterFilter),
-    ]);
+    const appraisals = await Appraisal.find(appraisalFilter)
+      .populate('cycleId', 'name slug cohort status traineeDeadline supervisorDeadline')
+      .populate('supervisorId', 'name staffId email department location')
+      .populate('traineeSheetId')
+      .populate('supervisorSheetId')
+      .sort({ traineeName: 1 })
+      .lean();
 
     // Merge all SupervisorSheets per appraisal (in case duplicate sheets exist)
     const appraisalIds = appraisals.map((a: any) => a._id);
@@ -104,8 +99,6 @@ export async function GET(request: NextRequest) {
     // Counters
     const statusCounts = {
       totalAppraisals: appraisals.length,
-      rosterExpected: Math.max(rosterCount, appraisals.length),
-      notStarted: Math.max(0, rosterCount - appraisals.length),
       traineeDraft: 0,
       awaitingSupervisor: 0,
       supervisorDraft: 0,

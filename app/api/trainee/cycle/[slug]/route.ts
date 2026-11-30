@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import connectDB from '@/lib/db';
-import { Cycle, Appraisal, TraineeSheet, User, FormVersion, AppraisalFlag, RosterEntry } from '@/lib/models';
+import { Cycle, Appraisal, TraineeSheet, User, FormVersion, AppraisalFlag } from '@/lib/models';
 import { createHash, randomBytes } from 'crypto';
 
 // GET /api/trainee/cycle/[slug] — Get cycle info + supervisor list for trainee form
@@ -120,7 +120,7 @@ export async function POST(
         await Appraisal.updateOne({ _id: sheet.appraisalId }, { $set: updateFields });
       }
 
-      // Handle supervisor selection flags & roster linking
+      // Handle supervisor selection flags
       const appraisal = await Appraisal.findById(sheet.appraisalId);
       if (appraisal) {
         if (normalizedAnswers.t_supervisor) {
@@ -134,22 +134,7 @@ export async function POST(
             appraisal.flags = appraisal.flags.filter((f: string) => f !== 'unassigned');
           }
         }
-
-        if (appraisal.traineeStaffId) {
-          const cleanStaffId = appraisal.traineeStaffId.trim().toUpperCase();
-          const rosterMatch = await RosterEntry.findOne({
-            cycleId: cycle._id,
-            staffId: cleanStaffId,
-          });
-          if (rosterMatch) {
-            appraisal.rosterEntryId = rosterMatch._id;
-            appraisal.flags = appraisal.flags.filter((f: string) => f !== 'unmatched');
-            if (!rosterMatch.appraisalId) {
-              rosterMatch.appraisalId = appraisal._id;
-              await rosterMatch.save();
-            }
-          }
-        }
+        appraisal.flags = appraisal.flags.filter((f: string) => f !== 'unmatched');
         if (!appraisal.supervisorEvalToken) {
           const genToken = randomBytes(16).toString('hex');
           appraisal.supervisorEvalToken = genToken;
@@ -186,21 +171,10 @@ export async function POST(
       }
     }
 
-    // Check roster entry match
-    let matchedRoster: any = null;
-    if (cleanStaffId) {
-      matchedRoster = await RosterEntry.findOne({
-        cycleId: cycle._id,
-        staffId: cleanStaffId,
-      });
-    }
-
     // Handle supervisor
     let supervisorId = null;
     if (normalizedAnswers.t_supervisor && normalizedAnswers.t_supervisor !== 'unassigned') {
       supervisorId = normalizedAnswers.t_supervisor;
-    } else if (matchedRoster?.expectedSupervisorId && !normalizedAnswers.t_supervisor) {
-      supervisorId = matchedRoster.expectedSupervisorId;
     } else {
       flags.push('unassigned');
     }
@@ -211,23 +185,17 @@ export async function POST(
     const appraisalDoc = await Appraisal.create({
       cycleId: cycle._id,
       traineeStaffId: cleanStaffId,
-      traineeName: normalizedAnswers.t_name || matchedRoster?.name || '',
-      traineeEmail: normalizedAnswers.t_email || matchedRoster?.email || '',
-      department: normalizedAnswers.t_department || matchedRoster?.department || '',
-      location: normalizedAnswers.t_location || matchedRoster?.location || '',
+      traineeName: normalizedAnswers.t_name || '',
+      traineeEmail: normalizedAnswers.t_email || '',
+      department: normalizedAnswers.t_department || '',
+      location: normalizedAnswers.t_location || '',
       supervisorId,
       supervisorEvalToken,
       supervisorEvalTokenHash,
-      rosterEntryId: matchedRoster ? matchedRoster._id : null,
       status: 'trainee_draft',
       flags,
     });
     const appraisal = appraisalDoc as any;
-
-    if (matchedRoster && !matchedRoster.appraisalId) {
-      matchedRoster.appraisalId = appraisal._id;
-      await matchedRoster.save();
-    }
 
     // Create trainee sheet
     const sheet = await TraineeSheet.create({

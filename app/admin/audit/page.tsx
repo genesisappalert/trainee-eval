@@ -336,7 +336,7 @@ export default function AdminAuditPage() {
             {supervisorCount}
           </div>
           <div style={{ fontSize: 12, color: 'var(--text-dim)', marginTop: 4 }}>
-            Roster & routing adjustments
+            Supervisor routing &amp; reassignments
           </div>
         </div>
       </div>

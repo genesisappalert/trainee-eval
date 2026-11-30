@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import connectDB from '@/lib/db';
-import { TraineeSheet, Appraisal, Cycle, RosterEntry, AuditLog } from '@/lib/models';
+import { TraineeSheet, Appraisal, Cycle, AuditLog } from '@/lib/models';
 import { createHash, randomBytes } from 'crypto';
 
 // POST /api/trainee/submit — Submit a completed trainee sheet
@@ -77,22 +77,7 @@ export async function POST(request: NextRequest) {
       appraisal.supervisorId = mergedAnswers.t_supervisor;
       appraisal.flags = appraisal.flags.filter((f: string) => f !== 'unassigned');
     }
-
-    // Link to RosterEntry if not already linked
-    if (appraisal.traineeStaffId && !appraisal.rosterEntryId) {
-      const rosterMatch = await RosterEntry.findOne({
-        cycleId: cycle._id,
-        staffId: appraisal.traineeStaffId,
-      });
-      if (rosterMatch) {
-        appraisal.rosterEntryId = rosterMatch._id;
-        appraisal.flags = appraisal.flags.filter((f: string) => f !== 'unmatched');
-        if (!rosterMatch.appraisalId) {
-          rosterMatch.appraisalId = appraisal._id;
-          await rosterMatch.save();
-        }
-      }
-    }
+    appraisal.flags = appraisal.flags.filter((f: string) => f !== 'unmatched');
 
     // Generate unique private supervisor evaluation token if not already present
     if (!appraisal.supervisorEvalToken) {
