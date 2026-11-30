@@ -150,12 +150,18 @@ export async function POST(
             }
           }
         }
+        if (!appraisal.supervisorEvalToken) {
+          const genToken = randomBytes(16).toString('hex');
+          appraisal.supervisorEvalToken = genToken;
+          appraisal.supervisorEvalTokenHash = createHash('sha256').update(genToken).digest('hex');
+        }
         await appraisal.save();
       }
 
       return NextResponse.json({
         success: true,
         token,
+        supervisorToken: appraisal?.supervisorEvalToken || null,
         appraisalId: sheet.appraisalId.toString(),
       });
     }
