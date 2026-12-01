@@ -3,17 +3,17 @@ import mongoose from 'mongoose';
 import { auth } from '@/lib/auth';
 import connectDB from '@/lib/db';
 import { Appraisal, TraineeSheet, SupervisorSheet, Cycle, User, AuditLog } from '@/lib/models';
+import { hasAdminAccess, resolveCallerAuth } from '@/lib/security';
 
 export async function GET(request: NextRequest) {
   try {
     const session = await auth();
-    if (!session?.user) {
+    const caller = await resolveCallerAuth(session);
+    if (!caller) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
 
-    const userRoles = (session.user as any).roles || [];
-    const isHr = userRoles.includes('hr_admin') || userRoles.includes('superadmin');
-    if (!isHr) {
+    if (!hasAdminAccess(caller.roles)) {
       return NextResponse.json({ error: 'Forbidden: HR Admin access required for bulk printing' }, { status: 403 });
     }
 
@@ -180,8 +180,8 @@ export async function GET(request: NextRequest) {
     if (items.length > 0) {
       try {
         await AuditLog.create({
-          actorId: session.user.id,
-          actorRole: userRoles.includes('superadmin') ? 'superadmin' : 'hr_admin',
+          actorId: caller.userId,
+          actorRole: caller.roles.includes('superadmin') ? 'superadmin' : 'hr_admin',
           action: 'bulk_print_accessed',
           entity: 'appraisal_bundle',
           entityId: cycleId || 'custom_selection',

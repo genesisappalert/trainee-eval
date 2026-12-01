@@ -2,14 +2,17 @@ import { NextRequest, NextResponse } from 'next/server';
 import { auth } from '@/lib/auth';
 import connectDB from '@/lib/db';
 import { Cycle, Appraisal, User, AuditLog } from '@/lib/models';
+import { hasHrViewerAccess, resolveCallerAuth } from '@/lib/security';
 
 export async function GET(_request: NextRequest) {
   try {
     const session = await auth();
-    const isDev = process.env.NODE_ENV === 'development';
-
-    if (!session?.user && !isDev) {
+    const caller = await resolveCallerAuth(session);
+    if (!caller) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    }
+    if (!hasHrViewerAccess(caller.roles)) {
+      return NextResponse.json({ error: 'Forbidden: HR Admin access required' }, { status: 403 });
     }
 
     await connectDB();

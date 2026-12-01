@@ -1,8 +1,15 @@
 import { NextRequest, NextResponse } from 'next/server';
+import mongoose from 'mongoose';
 import { auth } from '@/lib/auth';
 import connectDB from '@/lib/db';
 import { Appraisal, TraineeSheet, SupervisorSheet, Cycle, FormVersion, AuditLog } from '@/lib/models';
 import { SUPERVISOR_V1_FIELDS } from '@/lib/forms/definitions';
+import {
+  hasAdminAccess,
+  pickAllowedAnswers,
+  resolveCallerAuth,
+  SUPERVISOR_ALLOWED_KEYS,
+} from '@/lib/security';
 
 // GET: Fetch appraisal details, sanitized trainee answers, and existing supervisor answers
 export async function GET(
@@ -11,12 +18,16 @@ export async function GET(
 ) {
   try {
     const session = await auth();
-    if (!session?.user) {
+    const caller = await resolveCallerAuth(session);
+    if (!caller) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
 
     await connectDB();
     const { appraisalId } = await params;
+    if (!mongoose.Types.ObjectId.isValid(appraisalId)) {
+      return NextResponse.json({ error: 'Invalid appraisal ID' }, { status: 400 });
+    }
 
     const appraisal = await Appraisal.findById(appraisalId)
       .populate('cycleId')
@@ -27,9 +38,9 @@ export async function GET(
       return NextResponse.json({ error: 'Appraisal not found' }, { status: 404 });
     }
 
-    // Authorization: supervisor must be assigned, or user must be hr_admin
-    const isSupervisor = appraisal.supervisorId?.toString() === session.user.id;
-    const isHr = (session.user as any).roles?.includes('hr_admin') || (session.user as any).roles?.includes('superadmin');
+    // Authorization: supervisor must be assigned, or user must be hr_admin / superadmin
+    const isSupervisor = appraisal.supervisorId?.toString() === caller.userId;
+    const isHr = hasAdminAccess(caller.roles);
 
     if (!isSupervisor && !isHr) {
       return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
@@ -164,7 +175,7 @@ export async function GET(
         null,
       supervisorAnswers,
       supervisorStatus,
-      currentUserName: session.user.name || '',
+      currentUserName: caller.name || '',
       formVersion: supervisorForm || { fields: SUPERVISOR_V1_FIELDS },
     });
   } catch (error: any) {
@@ -180,12 +191,16 @@ export async function PUT(
 ) {
   try {
     const session = await auth();
-    if (!session?.user) {
+    const caller = await resolveCallerAuth(session);
+    if (!caller) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
 
     await connectDB();
     const { appraisalId } = await params;
+    if (!mongoose.Types.ObjectId.isValid(appraisalId)) {
+      return NextResponse.json({ error: 'Invalid appraisal ID' }, { status: 400 });
+    }
     const body = await request.json();
     const { answers } = body;
 
@@ -194,8 +209,8 @@ export async function PUT(
       return NextResponse.json({ error: 'Appraisal not found' }, { status: 404 });
     }
 
-    const isSupervisor = appraisal.supervisorId?.toString() === session.user.id;
-    const isHr = (session.user as any).roles?.includes('hr_admin') || (session.user as any).roles?.includes('superadmin');
+    const isSupervisor = appraisal.supervisorId?.toString() === caller.userId;
+    const isHr = hasAdminAccess(caller.roles);
 
     if (!isSupervisor && !isHr) {
       return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
@@ -206,8 +221,8 @@ export async function PUT(
       return NextResponse.json({ error: 'This appraisal has already been submitted.' }, { status: 400 });
     }
 
-    // Normalize both s_c1..s_c7 and s_r1_comment..s_r7_comment in incoming answers
-    const normalizedIncoming: Record<string, any> = { ...(answers || {}) };
+    // Filter to allowed supervisor keys and sync s_c1..s_c7 / s_r1_comment..s_r7_comment
+    const normalizedIncoming: Record<string, string | number> = pickAllowedAnswers(answers, SUPERVISOR_ALLOWED_KEYS);
     for (let i = 1; i <= 7; i++) {
       const cVal = normalizedIncoming[`s_c${i}`] ?? normalizedIncoming[`s_r${i}_comment`];
       if (cVal !== undefined) {
@@ -239,7 +254,7 @@ export async function PUT(
       const cycle = await Cycle.findById(appraisal.cycleId);
       sheet = await SupervisorSheet.create({
         appraisalId: appraisal._id,
-        supervisorId: session.user.id,
+        supervisorId: caller.userId,
         formVersionId: cycle?.supervisorFormVersionId,
         answers: normalizedIncoming,
         status: 'draft',
@@ -266,22 +281,26 @@ export async function POST(
 ) {
   try {
     const session = await auth();
-    if (!session?.user) {
+    const caller = await resolveCallerAuth(session);
+    if (!caller) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
 
     await connectDB();
     const { appraisalId } = await params;
+    if (!mongoose.Types.ObjectId.isValid(appraisalId)) {
+      return NextResponse.json({ error: 'Invalid appraisal ID' }, { status: 400 });
+    }
     const body = await request.json();
-    const { answers } = body;
+    const safeAnswers = pickAllowedAnswers(body?.answers, SUPERVISOR_ALLOWED_KEYS);
 
     const appraisal = await Appraisal.findById(appraisalId);
     if (!appraisal) {
       return NextResponse.json({ error: 'Appraisal not found' }, { status: 404 });
     }
 
-    const isSupervisor = appraisal.supervisorId?.toString() === session.user.id;
-    const isHr = (session.user as any).roles?.includes('hr_admin') || (session.user as any).roles?.includes('superadmin');
+    const isSupervisor = appraisal.supervisorId?.toString() === caller.userId;
+    const isHr = hasAdminAccess(caller.roles);
 
     if (!isSupervisor && !isHr) {
       return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
@@ -290,15 +309,15 @@ export async function POST(
     // Required fields validation
     const requiredRatings = ['s_r1', 's_r2', 's_r3', 's_r4', 's_r5', 's_r6', 's_r7'];
     for (const r of requiredRatings) {
-      if (!answers[r]) {
+      if (!safeAnswers[r]) {
         return NextResponse.json({ error: `Missing required rating for item ${r}` }, { status: 400 });
       }
     }
 
-    if (!answers.s_overall) {
+    if (!safeAnswers.s_overall) {
       return NextResponse.json({ error: 'Overall assessment rating is required.' }, { status: 400 });
     }
-    if (!answers.s_signature_name) {
+    if (!safeAnswers.s_signature_name) {
       return NextResponse.json({ error: 'Supervisor signature name is required.' }, { status: 400 });
     }
 
@@ -306,7 +325,7 @@ export async function POST(
     const ip = request.headers.get('x-forwarded-for') || request.headers.get('x-real-ip') || 'unknown';
 
     // Normalize both s_c1..s_c7 and s_r1_comment..s_r7_comment in submitted answers
-    const normalizedSubmitted: Record<string, any> = { ...(answers || {}) };
+    const normalizedSubmitted: Record<string, string | number> = { ...safeAnswers };
     for (let i = 1; i <= 7; i++) {
       const cVal = normalizedSubmitted[`s_c${i}`] ?? normalizedSubmitted[`s_r${i}_comment`];
       if (cVal !== undefined) {
@@ -341,10 +360,10 @@ export async function POST(
       const cycle = await Cycle.findById(appraisal.cycleId);
       sheet = await SupervisorSheet.create({
         appraisalId: appraisal._id,
-        supervisorId: session.user.id,
+        supervisorId: caller.userId,
         formVersionId: cycle?.supervisorFormVersionId,
         answers: normalizedSubmitted,
-        signatureKey: normalizedSubmitted.s_signature_svg || null,
+        signatureKey: typeof normalizedSubmitted.s_signature_svg === 'string' && normalizedSubmitted.s_signature_svg ? normalizedSubmitted.s_signature_svg : null,
         signedAt: normalizedSubmitted.s_signature_svg ? now : null,
         status: 'submitted',
         submittedAt: now,
@@ -361,8 +380,8 @@ export async function POST(
 
     // Audit log
     await AuditLog.create({
-      actorId: session.user.id,
-      actorRole: 'supervisor',
+      actorId: caller.userId,
+      actorRole: isHr ? 'hr_admin' : 'supervisor',
       action: 'supervisor_sheet_submitted',
       targetType: 'appraisal',
       targetId: appraisal._id.toString(),
@@ -370,7 +389,7 @@ export async function POST(
       metadata: {
         traineeStaffId: appraisal.traineeStaffId,
         traineeName: appraisal.traineeName,
-        overallRating: answers.s_overall,
+        overallRating: safeAnswers.s_overall,
       },
     });
 

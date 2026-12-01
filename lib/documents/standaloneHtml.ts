@@ -1,5 +1,6 @@
 import fs from 'fs';
 import path from 'path';
+import { sanitizeSignatureSrc } from '@/lib/security';
 
 // Cache logo base64 string
 let cachedLogoBase64: string | null = null;
@@ -519,7 +520,7 @@ function renderSupervisorDocumentHtml(data: any, logoDataUrl: string): string {
     })
     .join('');
 
-  const sigSrc = data.signatureDataUrl || a.s_signature_svg || '';
+  const sigSrc = sanitizeSignatureSrc(data.signatureDataUrl || a.s_signature_svg) || '';
 
   return `<div class="official-document-container">
     <!-- PAGE 1 OF 2 -->
@@ -669,7 +670,7 @@ function renderSupervisorDocumentHtml(data: any, logoDataUrl: string): string {
         <div class="doc-signature-left">
           <span class="doc-bold">Supervisor Signature:</span>
           <div class="doc-signature-line">
-            ${sigSrc ? `<img src="${sigSrc}" alt="Supervisor Signature" class="doc-signature-img" />` : ''}
+            ${sigSrc ? `<img src="${escapeHtml(sigSrc)}" alt="Supervisor Signature" class="doc-signature-img" />` : ''}
           </div>
           ${a.s_signature_name ? `<div style="font-size: 11px; color: #475569; margin-top: 4px;">Signatory: <strong>${escapeHtml(a.s_signature_name)}</strong></div>` : ''}
         </div>
@@ -730,7 +731,7 @@ function renderTraineeDocumentHtml(data: any, logoDataUrl: string): string {
     })
     .join('');
 
-  const sigSrc = data.signatureDataUrl || a.t_signature_svg || '';
+  const sigSrc = sanitizeSignatureSrc(data.signatureDataUrl || a.t_signature_svg) || '';
 
   return `<div class="official-document-container">
     <!-- PAGE 1 OF 2 -->
@@ -878,7 +879,7 @@ function renderTraineeDocumentHtml(data: any, logoDataUrl: string): string {
         <div class="doc-signature-left">
           <span class="doc-bold">Management Trainee Signature:</span>
           <div class="doc-signature-line">
-            ${sigSrc ? `<img src="${sigSrc}" alt="Management Trainee Signature" class="doc-signature-img" />` : ''}
+            ${sigSrc ? `<img src="${escapeHtml(sigSrc)}" alt="Management Trainee Signature" class="doc-signature-img" />` : ''}
           </div>
         </div>
         <div class="doc-signature-right">

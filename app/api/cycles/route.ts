@@ -1,13 +1,19 @@
 import { NextRequest, NextResponse } from 'next/server';
+import mongoose from 'mongoose';
 import { auth } from '@/lib/auth';
 import connectDB from '@/lib/db';
-import { Cycle, Appraisal, FormVersion, User, AuditLog } from '@/lib/models';
+import { Cycle, Appraisal, FormVersion, AuditLog } from '@/lib/models';
+import { hasAdminAccess, isSuperAdminRole, resolveCallerAuth } from '@/lib/security';
 
-export async function GET(request: NextRequest) {
+export async function GET(_request: NextRequest) {
   try {
     const session = await auth();
-    if (!session?.user) {
+    const caller = await resolveCallerAuth(session);
+    if (!caller) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    }
+    if (!hasAdminAccess(caller.roles)) {
+      return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
     }
 
     await connectDB();
@@ -46,11 +52,11 @@ export async function GET(request: NextRequest) {
 export async function POST(request: NextRequest) {
   try {
     const session = await auth();
-    if (!session?.user) {
+    const caller = await resolveCallerAuth(session);
+    if (!caller) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
-    const userRoles = (session.user as any).roles || [];
-    if (!userRoles.includes('hr_admin') && !userRoles.includes('superadmin')) {
+    if (!hasAdminAccess(caller.roles)) {
       return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
     }
 
@@ -70,8 +76,13 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'Please provide all required cycle fields' }, { status: 400 });
     }
 
+    const cleanSlug = String(slug).trim().toLowerCase();
+    if (!/^[a-z0-9-]+$/.test(cleanSlug)) {
+      return NextResponse.json({ error: 'Slug must contain only letters, numbers, and hyphens' }, { status: 400 });
+    }
+
     // Check slug uniqueness
-    const existing = await Cycle.findOne({ slug });
+    const existing = await Cycle.findOne({ slug: cleanSlug });
     if (existing) {
       return NextResponse.json({ error: 'A cycle with this slug already exists' }, { status: 400 });
     }
@@ -84,28 +95,32 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'Active form versions not found. Please run seed first.' }, { status: 400 });
     }
 
+    const validSupIds = Array.isArray(supervisorIds)
+      ? supervisorIds.filter((sid) => typeof sid === 'string' && mongoose.Types.ObjectId.isValid(sid))
+      : [];
+
     const newCycle = await Cycle.create({
-      name,
-      slug,
-      cohort,
+      name: String(name).trim(),
+      slug: cleanSlug,
+      cohort: String(cohort).trim(),
       status: 'draft',
       opensAt: new Date(opensAt),
       traineeDeadline: new Date(traineeDeadline),
       supervisorDeadline: new Date(supervisorDeadline),
       traineeFormVersionId: traineeForm._id,
       supervisorFormVersionId: supervisorForm._id,
-      supervisorIds: supervisorIds || [],
+      supervisorIds: validSupIds,
       printConfidentialOnHrCopy: true,
     });
 
     await AuditLog.create({
-      actorId: session.user.id,
-      actorRole: 'hr_admin',
+      actorId: caller.userId,
+      actorRole: isSuperAdminRole(caller.roles) ? 'superadmin' : 'hr_admin',
       action: 'cycle_created',
       targetType: 'cycle',
       targetId: newCycle._id.toString(),
       cycleId: newCycle._id,
-      metadata: { name, slug, cohort },
+      metadata: { name: newCycle.name, slug: cleanSlug, cohort: newCycle.cohort },
     });
 
     return NextResponse.json({ success: true, cycle: newCycle });

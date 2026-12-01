@@ -2,28 +2,28 @@ import { NextRequest, NextResponse } from 'next/server';
 import { auth } from '@/lib/auth';
 import connectDB from '@/lib/db';
 import { User, Appraisal, AuditLog, Cycle } from '@/lib/models';
+import {
+  generateSecureAccessCode,
+  hasAdminAccess,
+  isSuperAdminRole,
+  resolveCallerAuth,
+} from '@/lib/security';
 import bcrypt from 'bcryptjs';
 
-function generateAccessCode(): string {
-  const rand = Math.floor(100000 + Math.random() * 900000);
-  return `SUP-${rand}`;
-}
-
-// GET: List all supervisors
-export async function GET(request: NextRequest) {
+// GET: List all supervisors (Admin only — contains access codes)
+export async function GET(_request: NextRequest) {
   try {
     const session = await auth();
-    if (!session?.user) {
+    const caller = await resolveCallerAuth(session);
+    if (!caller) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    }
+    if (!hasAdminAccess(caller.roles)) {
+      return NextResponse.json({ error: 'Forbidden: Admin access required' }, { status: 403 });
     }
 
     await connectDB();
-    const callerId = session.user.id;
-    const dbCaller = callerId ? await User.findById(callerId).select('roles') : null;
-    const callerRoles = dbCaller
-      ? Array.from(dbCaller.roles).map(String)
-      : (((session.user as { roles?: string[] }).roles) || []);
-    const callerIsSuperAdmin = callerRoles.includes('superadmin');
+    const callerIsSuperAdmin = isSuperAdminRole(caller.roles);
 
     const supervisors = await User.find({ roles: 'supervisor' })
       .select('-passwordHash')
@@ -72,16 +72,17 @@ export async function GET(request: NextRequest) {
 export async function POST(request: NextRequest) {
   try {
     const session = await auth();
-    if (!session?.user) {
+    const caller = await resolveCallerAuth(session);
+    if (!caller) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
-    const userRoles = (session.user as any).roles || [];
-    if (!userRoles.includes('hr_admin') && !userRoles.includes('superadmin')) {
+    if (!hasAdminAccess(caller.roles)) {
       return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
     }
 
     await connectDB();
     const body = await request.json();
+    const actorRole = isSuperAdminRole(caller.roles) ? 'superadmin' : 'hr_admin';
 
     // Check if bulk upload
     if (Array.isArray(body.supervisors)) {
@@ -105,7 +106,7 @@ export async function POST(request: NextRequest) {
 
           const tempPassword = item.password || 'Genesis' + Math.floor(1000 + Math.random() * 9000) + '!';
           const passwordHash = await bcrypt.hash(tempPassword, 10);
-          const accessCode = item.accessCode?.trim().toUpperCase() || generateAccessCode();
+          const accessCode = item.accessCode?.trim().toUpperCase() || generateSecureAccessCode();
 
           const user = await User.create({
             staffId: item.staffId.trim().toUpperCase(),
@@ -142,8 +143,8 @@ export async function POST(request: NextRequest) {
       }
 
       await AuditLog.create({
-        actorId: session.user.id,
-        actorRole: 'hr_admin',
+        actorId: caller.userId,
+        actorRole,
         action: 'supervisors_bulk_created',
         targetType: 'user',
         targetId: 'bulk',
@@ -175,7 +176,7 @@ export async function POST(request: NextRequest) {
 
     const tempPassword = password || 'Genesis' + Math.floor(1000 + Math.random() * 9000) + '!';
     const passwordHash = await bcrypt.hash(tempPassword, 10);
-    const accessCode = customAccessCode?.trim().toUpperCase() || generateAccessCode();
+    const accessCode = customAccessCode?.trim().toUpperCase() || generateSecureAccessCode();
 
     const newUser = await User.create({
       staffId: cleanStaffId,
@@ -196,12 +197,12 @@ export async function POST(request: NextRequest) {
     );
 
     await AuditLog.create({
-      actorId: session.user.id,
-      actorRole: 'hr_admin',
+      actorId: caller.userId,
+      actorRole,
       action: 'supervisor_created',
       targetType: 'user',
       targetId: newUser._id.toString(),
-      metadata: { staffId: cleanStaffId, email: cleanEmail, accessCode },
+      metadata: { staffId: cleanStaffId, email: cleanEmail },
     });
 
     return NextResponse.json({

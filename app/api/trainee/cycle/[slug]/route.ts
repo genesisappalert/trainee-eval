@@ -1,7 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
+import mongoose from 'mongoose';
 import connectDB from '@/lib/db';
 import { Cycle, Appraisal, TraineeSheet, User, FormVersion, AppraisalFlag } from '@/lib/models';
 import { createHash, randomBytes } from 'crypto';
+import { pickAllowedAnswers, TRAINEE_ALLOWED_KEYS } from '@/lib/security';
 
 // GET /api/trainee/cycle/[slug] — Get cycle info + supervisor list for trainee form
 export async function GET(
@@ -81,8 +83,8 @@ export async function POST(
     const ip = request.headers.get('x-forwarded-for') || request.headers.get('x-real-ip') || '';
     const userAgent = request.headers.get('user-agent') || '';
 
-    // Normalize trainee rating comments so both t_c1..t_c5 and t_r1_comment..t_r5_comment stay synced
-    const normalizedAnswers: Record<string, any> = { ...(answers || {}) };
+    // Filter to allowed trainee form fields and sync comment keys
+    const normalizedAnswers: Record<string, string | number> = pickAllowedAnswers(answers, TRAINEE_ALLOWED_KEYS);
     for (let i = 1; i <= 5; i++) {
       const cVal = normalizedAnswers[`t_c${i}`] ?? normalizedAnswers[`t_r${i}_comment`];
       if (cVal !== undefined) {
@@ -91,8 +93,19 @@ export async function POST(
       }
     }
 
+    // Resolve validated supervisorId if selected
+    let validatedSupId: mongoose.Types.ObjectId | null = null;
+    if (
+      typeof normalizedAnswers.t_supervisor === 'string' &&
+      normalizedAnswers.t_supervisor !== 'unassigned' &&
+      mongoose.Types.ObjectId.isValid(normalizedAnswers.t_supervisor)
+    ) {
+      const supUser = await User.findOne({ _id: normalizedAnswers.t_supervisor, roles: 'supervisor', active: true }).select('_id');
+      if (supUser) validatedSupId = supUser._id;
+    }
+
     // If token provided, update existing draft
-    if (token) {
+    if (token && typeof token === 'string') {
       const tokenHash = createHash('sha256').update(token).digest('hex');
       const sheet = await TraineeSheet.findOne({ tokenHash, status: { $in: ['draft', 'reopened'] } });
 
@@ -100,53 +113,47 @@ export async function POST(
         return NextResponse.json({ error: 'Invalid or expired token' }, { status: 404 });
       }
 
+      const appraisal = await Appraisal.findById(sheet.appraisalId);
+      if (!appraisal || appraisal.cycleId.toString() !== cycle._id.toString()) {
+        return NextResponse.json({ error: 'Invalid token for this cycle' }, { status: 403 });
+      }
+
       // Update answers
       sheet.answers = { ...(sheet.answers || {}), ...normalizedAnswers };
       sheet.markModified('answers');
       await sheet.save();
 
-      // Update appraisal if identity fields changed
-      if (normalizedAnswers.t_name || normalizedAnswers.t_staff_id || normalizedAnswers.t_department || normalizedAnswers.t_location || normalizedAnswers.t_email) {
-        const updateFields: Record<string, unknown> = {};
-        if (normalizedAnswers.t_name) updateFields.traineeName = normalizedAnswers.t_name;
-        if (normalizedAnswers.t_staff_id) updateFields.traineeStaffId = String(normalizedAnswers.t_staff_id).trim().toUpperCase();
-        if (normalizedAnswers.t_department) updateFields.department = normalizedAnswers.t_department;
-        if (normalizedAnswers.t_location) updateFields.location = normalizedAnswers.t_location;
-        if (normalizedAnswers.t_email) updateFields.traineeEmail = normalizedAnswers.t_email;
-        if (normalizedAnswers.t_supervisor && normalizedAnswers.t_supervisor !== 'unassigned') {
-          updateFields.supervisorId = normalizedAnswers.t_supervisor;
-        }
+      // Update appraisal identity & supervisor selection
+      if (typeof normalizedAnswers.t_name === 'string' && normalizedAnswers.t_name) appraisal.traineeName = normalizedAnswers.t_name;
+      if (typeof normalizedAnswers.t_staff_id === 'string' && normalizedAnswers.t_staff_id) {
+        appraisal.traineeStaffId = normalizedAnswers.t_staff_id.trim().toUpperCase();
+      }
+      if (typeof normalizedAnswers.t_department === 'string' && normalizedAnswers.t_department) appraisal.department = normalizedAnswers.t_department;
+      if (typeof normalizedAnswers.t_location === 'string' && normalizedAnswers.t_location) appraisal.location = normalizedAnswers.t_location;
+      if (typeof normalizedAnswers.t_email === 'string' && normalizedAnswers.t_email) appraisal.traineeEmail = normalizedAnswers.t_email;
 
-        await Appraisal.updateOne({ _id: sheet.appraisalId }, { $set: updateFields });
+      if (normalizedAnswers.t_supervisor === 'unassigned') {
+        appraisal.supervisorId = null;
+        if (!appraisal.flags.includes('unassigned')) {
+          appraisal.flags.push('unassigned');
+        }
+      } else if (validatedSupId) {
+        appraisal.supervisorId = validatedSupId;
+        appraisal.flags = appraisal.flags.filter((f: string) => f !== 'unassigned');
       }
 
-      // Handle supervisor selection flags
-      const appraisal = await Appraisal.findById(sheet.appraisalId);
-      if (appraisal) {
-        if (normalizedAnswers.t_supervisor) {
-          if (normalizedAnswers.t_supervisor === 'unassigned') {
-            appraisal.supervisorId = null;
-            if (!appraisal.flags.includes('unassigned')) {
-              appraisal.flags.push('unassigned');
-            }
-          } else {
-            appraisal.supervisorId = normalizedAnswers.t_supervisor;
-            appraisal.flags = appraisal.flags.filter((f: string) => f !== 'unassigned');
-          }
-        }
-        appraisal.flags = appraisal.flags.filter((f: string) => f !== 'unmatched');
-        if (!appraisal.supervisorEvalToken) {
-          const genToken = randomBytes(16).toString('hex');
-          appraisal.supervisorEvalToken = genToken;
-          appraisal.supervisorEvalTokenHash = createHash('sha256').update(genToken).digest('hex');
-        }
-        await appraisal.save();
+      appraisal.flags = appraisal.flags.filter((f: string) => f !== 'unmatched');
+      if (!appraisal.supervisorEvalToken) {
+        const genToken = randomBytes(16).toString('hex');
+        appraisal.supervisorEvalToken = genToken;
+        appraisal.supervisorEvalTokenHash = createHash('sha256').update(genToken).digest('hex');
       }
+      await appraisal.save();
 
       return NextResponse.json({
         success: true,
         token,
-        supervisorToken: appraisal?.supervisorEvalToken || null,
+        supervisorToken: appraisal.supervisorEvalToken || null,
         appraisalId: sheet.appraisalId.toString(),
       });
     }
@@ -172,9 +179,9 @@ export async function POST(
     }
 
     // Handle supervisor
-    let supervisorId = null;
-    if (normalizedAnswers.t_supervisor && normalizedAnswers.t_supervisor !== 'unassigned') {
-      supervisorId = normalizedAnswers.t_supervisor;
+    let supervisorId: mongoose.Types.ObjectId | null = null;
+    if (validatedSupId) {
+      supervisorId = validatedSupId;
     } else {
       flags.push('unassigned');
     }
@@ -185,17 +192,21 @@ export async function POST(
     const appraisalDoc = await Appraisal.create({
       cycleId: cycle._id,
       traineeStaffId: cleanStaffId,
-      traineeName: normalizedAnswers.t_name || '',
-      traineeEmail: normalizedAnswers.t_email || '',
-      department: normalizedAnswers.t_department || '',
-      location: normalizedAnswers.t_location || '',
+      traineeName: typeof normalizedAnswers.t_name === 'string' ? normalizedAnswers.t_name : '',
+      traineeEmail: typeof normalizedAnswers.t_email === 'string' ? normalizedAnswers.t_email : '',
+      department: typeof normalizedAnswers.t_department === 'string' ? normalizedAnswers.t_department : '',
+      location: typeof normalizedAnswers.t_location === 'string' ? normalizedAnswers.t_location : '',
       supervisorId,
       supervisorEvalToken,
       supervisorEvalTokenHash,
       status: 'trainee_draft',
       flags,
-    });
-    const appraisal = appraisalDoc as any;
+    } as Record<string, unknown>);
+    const appraisal = appraisalDoc as unknown as {
+      _id: mongoose.Types.ObjectId;
+      traineeSheetId?: mongoose.Types.ObjectId;
+      save: () => Promise<unknown>;
+    };
 
     // Create trainee sheet
     const sheet = await TraineeSheet.create({

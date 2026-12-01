@@ -3,6 +3,7 @@ import mongoose from 'mongoose';
 import { auth } from '@/lib/auth';
 import connectDB from '@/lib/db';
 import { Cycle, Appraisal, SupervisorSheet } from '@/lib/models';
+import { hasHrViewerAccess, resolveCallerAuth } from '@/lib/security';
 
 const SUPERVISOR_COMPETENCIES = [
   { id: 's_r1', cid: 's_c1', shortLabel: 'KPIs & Deadlines', fullLabel: 'Independently meets KPIs, operational goals & deadlines' },
@@ -45,16 +46,12 @@ function tierToNumeric(tier: 'tier5' | 'tier4' | 'tier3' | 'tier2' | 'tier1' | n
 export async function GET(request: NextRequest) {
   try {
     const session = await auth();
-    const isDev = process.env.NODE_ENV === 'development';
-    if (!session?.user && !isDev) {
+    const caller = await resolveCallerAuth(session);
+    if (!caller) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
-
-    if (session?.user) {
-      const roles = ((session.user as any).roles as string[]) || [];
-      if (!roles.includes('hr_admin') && !roles.includes('superadmin') && !roles.includes('hr_viewer')) {
-        return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
-      }
+    if (!hasHrViewerAccess(caller.roles)) {
+      return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
     }
 
     await connectDB();

@@ -2,10 +2,16 @@ import { NextRequest, NextResponse } from 'next/server';
 import { createHash, randomBytes } from 'crypto';
 import connectDB from '@/lib/db';
 import { TraineeSheet, Appraisal } from '@/lib/models';
+import { checkRateLimit, getClientIp } from '@/lib/security';
 
 // POST /api/trainee/resume — Load an existing trainee sheet by private token
 export async function POST(request: NextRequest) {
   try {
+    const ip = getClientIp(request.headers);
+    if (!checkRateLimit(`trainee_resume:${ip}`, 40, 15 * 60 * 1000)) {
+      return NextResponse.json({ error: 'Too many attempts. Please try again later.' }, { status: 429 });
+    }
+
     await connectDB();
     const body = await request.json();
     const { token } = body;

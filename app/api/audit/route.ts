@@ -3,6 +3,7 @@ import mongoose from 'mongoose';
 import { auth } from '@/lib/auth';
 import connectDB from '@/lib/db';
 import { AuditLog, User } from '@/lib/models';
+import { hasAdminAccess, resolveCallerAuth } from '@/lib/security';
 
 function formatHumanNarrative(
   log: any,
@@ -186,17 +187,18 @@ function formatHumanNarrative(
 export async function GET(request: NextRequest) {
   try {
     const session = await auth();
-    if (!session?.user) {
+    const caller = await resolveCallerAuth(session);
+    if (!caller) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
-    const userRoles = (session.user as any).roles || [];
-    if (!userRoles.includes('hr_admin') && !userRoles.includes('superadmin')) {
+    if (!hasAdminAccess(caller.roles)) {
       return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
     }
 
     await connectDB();
     const { searchParams } = new URL(request.url);
-    const limit = parseInt(searchParams.get('limit') || '100', 10);
+    const parsedLimit = parseInt(searchParams.get('limit') || '100', 10);
+    const limit = Number.isFinite(parsedLimit) ? Math.min(Math.max(parsedLimit, 1), 500) : 100;
     const actionFilter = searchParams.get('action');
 
     const query: any = {};

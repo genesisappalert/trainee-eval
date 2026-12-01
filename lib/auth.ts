@@ -3,6 +3,7 @@ import Credentials from 'next-auth/providers/credentials';
 import bcrypt from 'bcryptjs';
 import connectDB from './db';
 import { User } from './models';
+import { checkRateLimit, getClientIp } from './security';
 
 export const { handlers, signIn, signOut, auth } = NextAuth({
   providers: [
@@ -13,7 +14,14 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
         staffId: { label: 'Staff ID', type: 'text' },
         password: { label: 'Password', type: 'password' },
       },
-      async authorize(credentials) {
+      async authorize(credentials, request) {
+        if (request?.headers) {
+          const ip = getClientIp(request.headers);
+          if (!checkRateLimit(`auth_login:${ip}`, 25, 15 * 60 * 1000)) {
+            return null;
+          }
+        }
+
         await connectDB();
 
         // Flow A: Supervisor Access Code
@@ -116,13 +124,17 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
         (session.user as unknown as Record<string, unknown>).roles = Array.isArray(token.roles) ? [...token.roles] : [];
         (session.user as unknown as Record<string, unknown>).mustChangePassword = token.mustChangePassword;
 
-        // Fetch fresh roles from DB if available so promoted roles reflect immediately
+        // Fetch fresh roles & active status from DB so deactivated users or role changes take effect immediately
         try {
           if (token.id) {
             await connectDB();
-            const dbUser = await User.findById(token.id).select('roles');
-            if (dbUser?.roles) {
-              (session.user as unknown as Record<string, unknown>).roles = Array.from(dbUser.roles).map(String);
+            const dbUser = await User.findById(token.id).select('roles active lockedUntil');
+            if (!dbUser || !dbUser.active || (dbUser.lockedUntil && dbUser.lockedUntil > new Date())) {
+              (session.user as unknown as Record<string, unknown>).roles = [];
+              (session.user as unknown as Record<string, unknown>).active = false;
+            } else {
+              (session.user as unknown as Record<string, unknown>).roles = Array.from(dbUser.roles || []).map(String);
+              (session.user as unknown as Record<string, unknown>).active = true;
             }
           }
         } catch {

@@ -2,6 +2,15 @@
 
 import React from 'react';
 
+function safeSignatureUrl(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  if (/^data:image\/(png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+$/i.test(trimmed)) return trimmed;
+  if (/^\/[A-Za-z0-9/_.-]+$/.test(trimmed)) return trimmed;
+  return null;
+}
+
 /* ── Genesis Logo Component (Official Red Swirl G) ─────────── */
 export function GenesisLogo({ size = 46 }: { size?: number }) {
   return (
@@ -497,9 +506,9 @@ export function OfficialSupervisorDocument({
               className={`doc-signature-line ${isInteractive ? 'clickable' : ''}`}
               onClick={onSignatureClick}
             >
-              {data.signatureDataUrl || a.s_signature_svg ? (
+              {safeSignatureUrl(data.signatureDataUrl || a.s_signature_svg) ? (
                 <img
-                  src={data.signatureDataUrl || a.s_signature_svg}
+                  src={safeSignatureUrl(data.signatureDataUrl || a.s_signature_svg) || ''}
                   alt="Supervisor Signature"
                   className="doc-signature-img"
                 />
@@ -940,9 +949,9 @@ export function OfficialTraineeDocument({
               className={`doc-signature-line ${isInteractive ? 'clickable' : ''}`}
               onClick={onSignatureClick}
             >
-              {data.signatureDataUrl || a.t_signature_svg ? (
+              {safeSignatureUrl(data.signatureDataUrl || a.t_signature_svg) ? (
                 <img
-                  src={data.signatureDataUrl || a.t_signature_svg}
+                  src={safeSignatureUrl(data.signatureDataUrl || a.t_signature_svg) || ''}
                   alt="Management Trainee Signature"
                   className="doc-signature-img"
                 />

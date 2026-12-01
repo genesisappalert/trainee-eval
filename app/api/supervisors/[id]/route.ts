@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { auth } from '@/lib/auth';
 import connectDB from '@/lib/db';
 import { User, AuditLog } from '@/lib/models';
+import { generateSecureAccessCode, hasAdminAccess, isSuperAdminRole, resolveCallerAuth } from '@/lib/security';
 import bcrypt from 'bcryptjs';
 
 export async function PUT(
@@ -10,26 +11,17 @@ export async function PUT(
 ) {
   try {
     const session = await auth();
-    if (!session?.user) {
+    const caller = await resolveCallerAuth(session);
+    if (!caller) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
-    const userRoles = (session.user as any).roles || [];
-    if (!userRoles.includes('hr_admin') && !userRoles.includes('superadmin')) {
+    const isCallerSuperAdmin = isSuperAdminRole(caller.roles);
+    if (!hasAdminAccess(caller.roles)) {
       return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
     }
 
     await connectDB();
-    const callerId = session.user.id;
-    const dbCaller = callerId ? await User.findById(callerId).select('roles') : null;
-    const callerRoles = dbCaller
-      ? Array.from(dbCaller.roles).map(String)
-      : (((session.user as { roles?: string[] }).roles) || []);
-    const isCallerSuperAdmin = callerRoles.includes('superadmin');
-    const isCallerHrAdmin = callerRoles.includes('hr_admin');
-
-    if (!isCallerSuperAdmin && !isCallerHrAdmin) {
-      return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
-    }
+    const callerId = caller.userId;
 
     const { id } = await params;
     const body = await request.json();
@@ -166,20 +158,19 @@ export async function PUT(
     }
 
     if (action === 'regenerate_access_code') {
-      const rand = Math.floor(100000 + Math.random() * 900000);
-      const newCode = body.customCode?.trim().toUpperCase() || `SUP-${rand}`;
+      const newCode = body.customCode?.trim().toUpperCase() || generateSecureAccessCode();
       user.accessCode = newCode;
       user.failedLogins = 0;
       user.lockedUntil = null;
       await user.save();
 
       await AuditLog.create({
-        actorId: session.user.id,
-        actorRole: 'hr_admin',
+        actorId: callerId,
+        actorRole: isCallerSuperAdmin ? 'superadmin' : 'hr_admin',
         action: 'supervisor_access_code_regenerated',
         targetType: 'user',
         targetId: user._id.toString(),
-        metadata: { staffId: user.staffId, accessCode: newCode },
+        metadata: { staffId: user.staffId },
       });
 
       return NextResponse.json({
@@ -199,8 +190,8 @@ export async function PUT(
       await user.save();
 
       await AuditLog.create({
-        actorId: session.user.id,
-        actorRole: 'hr_admin',
+        actorId: callerId,
+        actorRole: isCallerSuperAdmin ? 'superadmin' : 'hr_admin',
         action: 'supervisor_password_reset',
         targetType: 'user',
         targetId: user._id.toString(),
@@ -220,8 +211,8 @@ export async function PUT(
       await user.save();
 
       await AuditLog.create({
-        actorId: session.user.id,
-        actorRole: 'hr_admin',
+        actorId: callerId,
+        actorRole: isCallerSuperAdmin ? 'superadmin' : 'hr_admin',
         action: 'supervisor_unlocked',
         targetType: 'user',
         targetId: user._id.toString(),
@@ -252,7 +243,7 @@ export async function PUT(
       await user.save();
 
       await AuditLog.create({
-        actorId: session.user.id,
+        actorId: callerId,
         actorRole: isCallerSuperAdmin ? 'superadmin' : 'hr_admin',
         action: user.active ? 'supervisor_activated' : 'supervisor_deactivated',
         targetType: 'user',

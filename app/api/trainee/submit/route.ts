@@ -1,7 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
+import mongoose from 'mongoose';
 import connectDB from '@/lib/db';
-import { TraineeSheet, Appraisal, Cycle, AuditLog } from '@/lib/models';
+import { TraineeSheet, Appraisal, Cycle, User, AuditLog } from '@/lib/models';
 import { createHash, randomBytes } from 'crypto';
+import { pickAllowedAnswers, sanitizeSignatureSrc, TRAINEE_ALLOWED_KEYS } from '@/lib/security';
 
 // POST /api/trainee/submit — Submit a completed trainee sheet
 export async function POST(request: NextRequest) {
@@ -38,10 +40,11 @@ export async function POST(request: NextRequest) {
     const ip = request.headers.get('x-forwarded-for') || request.headers.get('x-real-ip') || '';
     const now = new Date();
 
-    // Merge any final answers and normalize comment keys
-    const mergedAnswers: Record<string, any> = {
+    // Merge any final answers (strict allowlist) and normalize comment keys
+    const safeIncoming = pickAllowedAnswers(answers, TRAINEE_ALLOWED_KEYS);
+    const mergedAnswers: Record<string, string | number> = {
       ...(sheet.answers || {}),
-      ...(answers || {}),
+      ...safeIncoming,
     };
     for (let i = 1; i <= 5; i++) {
       const cVal = mergedAnswers[`t_c${i}`] ?? mergedAnswers[`t_r${i}_comment`];
@@ -50,10 +53,11 @@ export async function POST(request: NextRequest) {
         mergedAnswers[`t_r${i}_comment`] = cVal;
       }
     }
-    if (signatureDataUrl) {
-      mergedAnswers.t_signature = signatureDataUrl;
-      mergedAnswers.t_signature_svg = signatureDataUrl;
-      sheet.signatureKey = signatureDataUrl;
+    const safeSignature = sanitizeSignatureSrc(signatureDataUrl);
+    if (safeSignature) {
+      mergedAnswers.t_signature = safeSignature;
+      mergedAnswers.t_signature_svg = safeSignature;
+      sheet.signatureKey = safeSignature;
       sheet.signedAt = now;
     }
     if (!mergedAnswers.t_signature_date) {
@@ -68,14 +72,23 @@ export async function POST(request: NextRequest) {
     await sheet.save();
 
     // Update appraisal identity & status
-    if (mergedAnswers.t_name) appraisal.traineeName = mergedAnswers.t_name;
-    if (mergedAnswers.t_staff_id) appraisal.traineeStaffId = String(mergedAnswers.t_staff_id).trim().toUpperCase();
-    if (mergedAnswers.t_email) appraisal.traineeEmail = mergedAnswers.t_email;
-    if (mergedAnswers.t_department) appraisal.department = mergedAnswers.t_department;
-    if (mergedAnswers.t_location) appraisal.location = mergedAnswers.t_location;
-    if (mergedAnswers.t_supervisor && mergedAnswers.t_supervisor !== 'unassigned') {
-      appraisal.supervisorId = mergedAnswers.t_supervisor;
-      appraisal.flags = appraisal.flags.filter((f: string) => f !== 'unassigned');
+    if (typeof mergedAnswers.t_name === 'string' && mergedAnswers.t_name) appraisal.traineeName = mergedAnswers.t_name;
+    if (typeof mergedAnswers.t_staff_id === 'string' && mergedAnswers.t_staff_id) {
+      appraisal.traineeStaffId = mergedAnswers.t_staff_id.trim().toUpperCase();
+    }
+    if (typeof mergedAnswers.t_email === 'string' && mergedAnswers.t_email) appraisal.traineeEmail = mergedAnswers.t_email;
+    if (typeof mergedAnswers.t_department === 'string' && mergedAnswers.t_department) appraisal.department = mergedAnswers.t_department;
+    if (typeof mergedAnswers.t_location === 'string' && mergedAnswers.t_location) appraisal.location = mergedAnswers.t_location;
+    if (
+      typeof mergedAnswers.t_supervisor === 'string' &&
+      mergedAnswers.t_supervisor !== 'unassigned' &&
+      mongoose.Types.ObjectId.isValid(mergedAnswers.t_supervisor)
+    ) {
+      const supUser = await User.findOne({ _id: mergedAnswers.t_supervisor, roles: 'supervisor', active: true }).select('_id');
+      if (supUser) {
+        appraisal.supervisorId = supUser._id;
+        appraisal.flags = appraisal.flags.filter((f: string) => f !== 'unassigned');
+      }
     }
     appraisal.flags = appraisal.flags.filter((f: string) => f !== 'unmatched');
 

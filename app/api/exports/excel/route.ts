@@ -1,17 +1,19 @@
 import { NextRequest, NextResponse } from 'next/server';
+import mongoose from 'mongoose';
 import { auth } from '@/lib/auth';
 import connectDB from '@/lib/db';
-import { Cycle, Appraisal, TraineeSheet, SupervisorSheet } from '@/lib/models';
+import { Cycle, Appraisal, SupervisorSheet } from '@/lib/models';
+import { hasHrViewerAccess, resolveCallerAuth, sanitizeSpreadsheetCell } from '@/lib/security';
 import * as XLSX from 'xlsx';
 
 export async function GET(request: NextRequest) {
   try {
     const session = await auth();
-    if (!session?.user) {
+    const caller = await resolveCallerAuth(session);
+    if (!caller) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
-    const userRoles = (session.user as any).roles || [];
-    if (!userRoles.includes('hr_admin') && !userRoles.includes('superadmin') && !userRoles.includes('hr_viewer')) {
+    if (!hasHrViewerAccess(caller.roles)) {
       return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
     }
 
@@ -20,19 +22,27 @@ export async function GET(request: NextRequest) {
     const cycleId = searchParams.get('cycleId');
     const idsParam = searchParams.get('ids');
 
-    const cycleQuery: any = cycleId ? { _id: cycleId } : {};
+    if (cycleId && !mongoose.Types.ObjectId.isValid(cycleId)) {
+      return NextResponse.json({ error: 'Invalid cycleId provided' }, { status: 400 });
+    }
+
+    const cycleQuery: Record<string, unknown> = cycleId ? { _id: cycleId } : {};
     const cycle = await Cycle.findOne(cycleQuery).sort({ createdAt: -1 });
 
     if (!cycle) {
       return NextResponse.json({ error: 'Cycle not found' }, { status: 404 });
     }
 
-    const appraisalFilter: Record<string, any> = { cycleId: cycle._id, voidedAt: null };
+    const appraisalFilter: Record<string, unknown> = { cycleId: cycle._id, voidedAt: null };
     if (idsParam) {
-      const idList = idsParam.split(',').map((s) => s.trim()).filter(Boolean);
-      if (idList.length > 0) {
-        appraisalFilter._id = { $in: idList };
+      const idList = idsParam
+        .split(',')
+        .map((s) => s.trim())
+        .filter((s) => mongoose.Types.ObjectId.isValid(s));
+      if (idList.length === 0) {
+        return NextResponse.json({ error: 'No valid appraisal IDs provided' }, { status: 400 });
       }
+      appraisalFilter._id = { $in: idList };
     }
 
     const appraisals = await Appraisal.find(appraisalFilter)
@@ -162,10 +172,18 @@ export async function GET(request: NextRequest) {
       });
     });
 
+    // Neutralize formula injection across every spreadsheet cell
+    const safeWideData = wideData.map((row) =>
+      Object.fromEntries(Object.entries(row).map(([k, v]) => [k, sanitizeSpreadsheetCell(v)]))
+    );
+    const safeLongData = longData.map((row) =>
+      Object.fromEntries(Object.entries(row).map(([k, v]) => [k, sanitizeSpreadsheetCell(v)]))
+    );
+
     // Create workbook
     const wb = XLSX.utils.book_new();
-    const wsWide = XLSX.utils.json_to_sheet(wideData);
-    const wsLong = XLSX.utils.json_to_sheet(longData);
+    const wsWide = XLSX.utils.json_to_sheet(safeWideData);
+    const wsLong = XLSX.utils.json_to_sheet(safeLongData);
 
     XLSX.utils.book_append_sheet(wb, wsWide, 'Assessments Master');
     XLSX.utils.book_append_sheet(wb, wsLong, 'Responses Long Format');

@@ -1,21 +1,30 @@
 import { NextRequest, NextResponse } from 'next/server';
+import mongoose from 'mongoose';
 import { auth } from '@/lib/auth';
 import connectDB from '@/lib/db';
 import { Cycle, Appraisal, User, TraineeSheet, SupervisorSheet, AuditLog } from '@/lib/models';
+import { hasAdminAccess, isSuperAdminRole, resolveCallerAuth } from '@/lib/security';
 import { createHash, randomBytes } from 'crypto';
 
 export async function GET(
-  request: NextRequest,
+  _request: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
     const session = await auth();
-    if (!session?.user) {
+    const caller = await resolveCallerAuth(session);
+    if (!caller) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    }
+    if (!hasAdminAccess(caller.roles)) {
+      return NextResponse.json({ error: 'Forbidden: Admin access required' }, { status: 403 });
     }
 
     await connectDB();
     const { id } = await params;
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return NextResponse.json({ error: 'Invalid cycle ID' }, { status: 400 });
+    }
 
     const cycle = await Cycle.findById(id);
     if (!cycle) {
@@ -134,28 +143,44 @@ export async function POST(
 ) {
   try {
     const session = await auth();
-    if (!session?.user) {
+    const caller = await resolveCallerAuth(session);
+    if (!caller) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
-    const userRoles = (session.user as any).roles || [];
-    if (!userRoles.includes('hr_admin') && !userRoles.includes('superadmin')) {
+    if (!hasAdminAccess(caller.roles)) {
       return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
     }
 
     await connectDB();
     const { id } = await params;
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return NextResponse.json({ error: 'Invalid cycle ID' }, { status: 400 });
+    }
     const body = await request.json();
     const { action, appraisalId } = body;
 
-    const appraisal = await Appraisal.findById(appraisalId);
+    if (!appraisalId || !mongoose.Types.ObjectId.isValid(String(appraisalId))) {
+      return NextResponse.json({ error: 'Valid appraisalId is required' }, { status: 400 });
+    }
+
+    const appraisal = await Appraisal.findOne({ _id: appraisalId, cycleId: id });
     if (!appraisal) {
       return NextResponse.json({ error: 'Appraisal not found' }, { status: 404 });
     }
 
+    const actorRole = isSuperAdminRole(caller.roles) ? 'superadmin' : 'hr_admin';
+
     if (action === 'reassign') {
       const { newSupervisorId, reason } = body;
+      if (!newSupervisorId || !mongoose.Types.ObjectId.isValid(String(newSupervisorId))) {
+        return NextResponse.json({ error: 'Valid supervisor ID is required' }, { status: 400 });
+      }
+      const targetSup = await User.findOne({ _id: newSupervisorId, roles: 'supervisor', active: true }).select('_id');
+      if (!targetSup) {
+        return NextResponse.json({ error: 'Target supervisor not found or inactive' }, { status: 404 });
+      }
       const oldSupervisorId = appraisal.supervisorId;
-      appraisal.supervisorId = newSupervisorId;
+      appraisal.supervisorId = targetSup._id;
       // Clear reassignment flags
       appraisal.flags = appraisal.flags.filter(
         (f: string) => f !== 'needs_reassignment' && f !== 'unassigned'
@@ -166,8 +191,8 @@ export async function POST(
       await appraisal.save();
 
       await AuditLog.create({
-        actorId: session.user.id,
-        actorRole: 'hr_admin',
+        actorId: caller.userId,
+        actorRole,
         action: 'supervisor_reassigned',
         targetType: 'appraisal',
         targetId: appraisal._id.toString(),
@@ -198,8 +223,8 @@ export async function POST(
       await appraisal.save();
 
       await AuditLog.create({
-        actorId: session.user.id,
-        actorRole: 'hr_admin',
+        actorId: caller.userId,
+        actorRole,
         action: target === 'supervisor' ? 'supervisor_sheet_reopened' : 'trainee_sheet_reopened',
         targetType: 'appraisal',
         targetId: appraisal._id.toString(),
@@ -227,8 +252,8 @@ export async function POST(
       }
 
       await AuditLog.create({
-        actorId: session.user.id,
-        actorRole: 'hr_admin',
+        actorId: caller.userId,
+        actorRole,
         action: 'trainee_link_reissued',
         targetType: 'appraisal',
         targetId: appraisal._id.toString(),
@@ -258,8 +283,8 @@ export async function POST(
       await appraisal.save();
 
       await AuditLog.create({
-        actorId: session.user.id,
-        actorRole: 'hr_admin',
+        actorId: caller.userId,
+        actorRole,
         action: 'supervisor_link_reissued',
         targetType: 'appraisal',
         targetId: appraisal._id.toString(),

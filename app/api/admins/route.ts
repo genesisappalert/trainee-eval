@@ -2,11 +2,11 @@ import { NextRequest, NextResponse } from 'next/server';
 import { auth } from '@/lib/auth';
 import connectDB from '@/lib/db';
 import { User, AuditLog } from '@/lib/models';
+import { generateSecureAccessCode } from '@/lib/security';
 import bcrypt from 'bcryptjs';
 
 function generateAccessCode(): string {
-  const rand = Math.floor(100000 + Math.random() * 900000);
-  return `SUP-${rand}`;
+  return generateSecureAccessCode();
 }
 
 // GET: List all administrators (superadmins and hr_admins)

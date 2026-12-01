@@ -5,17 +5,17 @@ import { auth } from '@/lib/auth';
 import connectDB from '@/lib/db';
 import { Appraisal, Cycle, AuditLog, SupervisorSheet } from '@/lib/models';
 import { renderAppraisalStandaloneHtml } from '@/lib/documents/standaloneHtml';
+import { hasHrViewerAccess, resolveCallerAuth } from '@/lib/security';
 
 export async function GET(request: NextRequest) {
   try {
     const session = await auth();
-    if (!session?.user) {
+    const caller = await resolveCallerAuth(session);
+    if (!caller) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
 
-    const userRoles = (session.user as any).roles || [];
-    const isHr = userRoles.includes('hr_admin') || userRoles.includes('superadmin') || userRoles.includes('hr_viewer');
-    if (!isHr) {
+    if (!hasHrViewerAccess(caller.roles)) {
       return NextResponse.json({ error: 'Forbidden: HR Admin access required for ZIP export' }, { status: 403 });
     }
 
@@ -228,8 +228,8 @@ export async function GET(request: NextRequest) {
     // Audit log
     try {
       await AuditLog.create({
-        actorId: session.user.id,
-        actorRole: userRoles.includes('superadmin') ? 'superadmin' : 'hr_admin',
+        actorId: caller.userId,
+        actorRole: caller.roles.includes('superadmin') ? 'superadmin' : 'hr_admin',
         action: 'bulk_zip_exported',
         entity: 'appraisal_bundle_zip',
         entityId: cycleId || 'custom_selection',

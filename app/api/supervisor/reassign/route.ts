@@ -1,12 +1,15 @@
 import { NextRequest, NextResponse } from 'next/server';
+import mongoose from 'mongoose';
 import { auth } from '@/lib/auth';
 import connectDB from '@/lib/db';
 import { Appraisal, AuditLog } from '@/lib/models';
+import { hasAdminAccess, resolveCallerAuth } from '@/lib/security';
 
 export async function POST(request: NextRequest) {
   try {
     const session = await auth();
-    if (!session?.user) {
+    const caller = await resolveCallerAuth(session);
+    if (!caller) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
 
@@ -14,8 +17,8 @@ export async function POST(request: NextRequest) {
     const body = await request.json();
     const { appraisalId, reason, comments } = body;
 
-    if (!appraisalId || !reason) {
-      return NextResponse.json({ error: 'Appraisal ID and reason are required' }, { status: 400 });
+    if (!appraisalId || !reason || !mongoose.Types.ObjectId.isValid(String(appraisalId))) {
+      return NextResponse.json({ error: 'Valid Appraisal ID and reason are required' }, { status: 400 });
     }
 
     const appraisal = await Appraisal.findById(appraisalId);
@@ -23,8 +26,8 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'Appraisal not found' }, { status: 404 });
     }
 
-    const isSupervisor = appraisal.supervisorId?.toString() === session.user.id;
-    const isHr = (session.user as any).roles?.includes('hr_admin') || (session.user as any).roles?.includes('superadmin');
+    const isSupervisor = appraisal.supervisorId?.toString() === caller.userId;
+    const isHr = hasAdminAccess(caller.roles);
 
     if (!isSupervisor && !isHr) {
       return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
@@ -39,8 +42,8 @@ export async function POST(request: NextRequest) {
 
     // Log in AuditLog
     await AuditLog.create({
-      actorId: session.user.id,
-      actorRole: 'supervisor',
+      actorId: caller.userId,
+      actorRole: isHr ? 'hr_admin' : 'supervisor',
       action: 'supervisor_flagged_not_mine',
       targetType: 'appraisal',
       targetId: appraisal._id.toString(),

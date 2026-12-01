@@ -3,10 +3,16 @@ import { createHash } from 'crypto';
 import connectDB from '@/lib/db';
 import { Appraisal, SupervisorSheet, Cycle, FormVersion, AuditLog } from '@/lib/models';
 import { SUPERVISOR_V1_FIELDS } from '@/lib/forms/definitions';
+import {
+  checkRateLimit,
+  getClientIp,
+  pickAllowedAnswers,
+  SUPERVISOR_ALLOWED_KEYS,
+} from '@/lib/security';
 
 async function findAppraisalBySupervisorToken(rawToken: string) {
   const cleanToken = rawToken.trim();
-  if (!cleanToken) return null;
+  if (cleanToken.length < 16 || !/^[A-Za-z0-9_-]+$/.test(cleanToken)) return null;
   const tokenHash = createHash('sha256').update(cleanToken).digest('hex');
 
   return Appraisal.findOne({
@@ -21,10 +27,15 @@ async function findAppraisalBySupervisorToken(rawToken: string) {
 
 // GET /api/supervisor/token/[token] — Load appraisal + sanitized trainee answers for supervisor link
 export async function GET(
-  _request: NextRequest,
+  request: NextRequest,
   { params }: { params: Promise<{ token: string }> }
 ) {
   try {
+    const ip = getClientIp(request.headers);
+    if (!checkRateLimit(`sup_token_get:${ip}`, 60, 15 * 60 * 1000)) {
+      return NextResponse.json({ error: 'Too many requests. Please try again later.' }, { status: 429 });
+    }
+
     await connectDB();
     const { token } = await params;
 
@@ -171,7 +182,7 @@ export async function PUT(
       return NextResponse.json({ error: 'This appraisal has already been submitted.' }, { status: 400 });
     }
 
-    const normalizedIncoming: Record<string, any> = { ...(answers || {}) };
+    const normalizedIncoming: Record<string, string | number> = pickAllowedAnswers(answers, SUPERVISOR_ALLOWED_KEYS);
     for (let i = 1; i <= 7; i++) {
       const cVal = normalizedIncoming[`s_c${i}`] ?? normalizedIncoming[`s_r${i}_comment`];
       if (cVal !== undefined) {
@@ -244,27 +255,28 @@ export async function POST(
       return NextResponse.json({ error: 'This evaluation has already been submitted.' }, { status: 400 });
     }
 
+    const safeAnswers = pickAllowedAnswers(answers, SUPERVISOR_ALLOWED_KEYS);
     const requiredRatings = ['s_r1', 's_r2', 's_r3', 's_r4', 's_r5', 's_r6', 's_r7'];
     for (const r of requiredRatings) {
-      if (!answers?.[r]) {
+      if (!safeAnswers[r]) {
         return NextResponse.json({ error: `Missing required rating for item ${r}` }, { status: 400 });
       }
     }
 
-    if (!answers?.s_overall) {
+    if (!safeAnswers.s_overall) {
       return NextResponse.json({ error: 'Overall assessment rating is required.' }, { status: 400 });
     }
-    if (!answers?.s_recommendation) {
+    if (!safeAnswers.s_recommendation) {
       return NextResponse.json({ error: 'Official recommendation on trainee status is required.' }, { status: 400 });
     }
-    if (!answers?.s_signature_name) {
+    if (!safeAnswers.s_signature_name) {
       return NextResponse.json({ error: 'Supervisor full name is required for signature declaration.' }, { status: 400 });
     }
 
     const now = new Date();
-    const ip = request.headers.get('x-forwarded-for') || request.headers.get('x-real-ip') || 'unknown';
+    const ip = getClientIp(request.headers);
 
-    const normalizedSubmitted: Record<string, any> = { ...(answers || {}) };
+    const normalizedSubmitted: Record<string, string | number> = { ...safeAnswers };
     for (let i = 1; i <= 7; i++) {
       const cVal = normalizedSubmitted[`s_c${i}`] ?? normalizedSubmitted[`s_r${i}_comment`];
       if (cVal !== undefined) {
@@ -304,7 +316,7 @@ export async function POST(
         supervisorId: supUserId,
         formVersionId: cycle?.supervisorFormVersionId,
         answers: normalizedSubmitted,
-        signatureKey: normalizedSubmitted.s_signature_svg || null,
+        signatureKey: typeof normalizedSubmitted.s_signature_svg === 'string' && normalizedSubmitted.s_signature_svg ? normalizedSubmitted.s_signature_svg : null,
         signedAt: normalizedSubmitted.s_signature_svg ? now : null,
         status: 'submitted',
         submittedAt: now,
