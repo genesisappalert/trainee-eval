@@ -168,7 +168,8 @@ export function RecommendationBadge({ rec, label }: { rec: string | null; label:
     );
   }
   const map: Record<string, { cls: string; text: string }> = {
-    confirm_promotion: { cls: 'gh-badge-complete', text: 'Fast-Track / Confirm' },
+    fast_track: { cls: 'gh-badge-complete', text: 'Fast Track to Unit Head' },
+    confirm_promotion: { cls: 'gh-badge-complete', text: 'Confirm Appointment' },
     retain_on_track: { cls: 'gh-badge-open', text: 'On Track' },
     extend_probation: { cls: 'gh-badge-in_review', text: 'Extend Probation' },
     reassign_unit: { cls: 'gh-badge-medium', text: 'Reassign Unit' },

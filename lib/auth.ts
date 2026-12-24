@@ -124,15 +124,18 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
         (session.user as unknown as Record<string, unknown>).roles = Array.isArray(token.roles) ? [...token.roles] : [];
         (session.user as unknown as Record<string, unknown>).mustChangePassword = token.mustChangePassword;
 
-        // Fetch fresh roles & active status from DB so deactivated users or role changes take effect immediately
+        // Fetch fresh profile, roles & active status from DB so name/login edits or deactivations take effect immediately
         try {
           if (token.id) {
             await connectDB();
-            const dbUser = await User.findById(token.id).select('roles active lockedUntil');
+            const dbUser = await User.findById(token.id).select('roles active lockedUntil name email staffId');
             if (!dbUser || !dbUser.active || (dbUser.lockedUntil && dbUser.lockedUntil > new Date())) {
               (session.user as unknown as Record<string, unknown>).roles = [];
               (session.user as unknown as Record<string, unknown>).active = false;
             } else {
+              session.user.name = String(dbUser.name || session.user.name || '');
+              session.user.email = String(dbUser.email || session.user.email || '');
+              (session.user as unknown as Record<string, unknown>).staffId = String(dbUser.staffId || token.staffId || '');
               (session.user as unknown as Record<string, unknown>).roles = Array.from(dbUser.roles || []).map(String);
               (session.user as unknown as Record<string, unknown>).active = true;
             }

@@ -137,11 +137,17 @@ export async function GET(request: NextRequest) {
       tier1: { label: 'Unsatisfactory / Poor', supervisor: 0, trainee: 0 },
     };
 
-    // Recommendation breakdown
+    // Recommendation breakdown (6 official options, highest to lowest)
     const recommendations: Record<string, { id: string; label: string; count: number; color: string }> = {
+      fast_track: {
+        id: 'fast_track',
+        label: 'Fast Track to Unit Head',
+        count: 0,
+        color: '#059669',
+      },
       confirm_promotion: {
         id: 'confirm_promotion',
-        label: 'Confirm Appointment / Fast-Track Promotion',
+        label: 'Confirm Appointment',
         count: 0,
         color: '#16a34a',
       },
@@ -375,7 +381,7 @@ export async function GET(request: NextRequest) {
         dEntry.traineeScoreSum += traineeAvg;
         dEntry.traineeScoreCount++;
       }
-      if (recKey === 'confirm_promotion') dEntry.fastTrackCount++;
+      if (recKey === 'fast_track' || recKey === 'confirm_promotion') dEntry.fastTrackCount++;
       if (recKey === 'extend_probation' || recKey === 'reassign_unit' || recKey === 'discontinue') {
         dEntry.pipOrAttentionCount++;
       }
@@ -595,7 +601,7 @@ export async function GET(request: NextRequest) {
           calibrationPairCount > 0 ? Number((calibrationPairSum / calibrationPairCount).toFixed(2)) : null,
         avgTurnaroundDays:
           totalTurnaroundCount > 0 ? Number((totalTurnaroundDaysSum / totalTurnaroundCount).toFixed(1)) : null,
-        fastTrackPromotionCount: recommendations.confirm_promotion.count,
+        fastTrackPromotionCount: recommendations.fast_track.count + recommendations.confirm_promotion.count,
         onTrackCount: recommendations.retain_on_track.count,
         interventionNeededCount:
           recommendations.extend_probation.count +

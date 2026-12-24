@@ -1,7 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
+import mongoose from 'mongoose';
 import { auth } from '@/lib/auth';
 import connectDB from '@/lib/db';
 import { User, AuditLog } from '@/lib/models';
+import { hasAdminAccess, isSuperAdminRole, resolveCallerAuth } from '@/lib/security';
 import bcrypt from 'bcryptjs';
 
 export async function PATCH(
@@ -10,22 +12,23 @@ export async function PATCH(
 ) {
   try {
     const session = await auth();
-    if (!session?.user) {
+    const caller = await resolveCallerAuth(session);
+    if (!caller) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    }
+    if (!hasAdminAccess(caller.roles)) {
+      return NextResponse.json({ error: 'Forbidden: Admin access required' }, { status: 403 });
     }
 
     const { id } = await params;
-    const callerId = session.user.id;
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return NextResponse.json({ error: 'Invalid admin ID' }, { status: 400 });
+    }
+
+    const callerId = caller.userId;
+    const isCallerSuperAdmin = isSuperAdminRole(caller.roles);
 
     await connectDB();
-    const dbCaller = await User.findById(callerId);
-    const callerRoles = dbCaller ? Array.from(dbCaller.roles).map(String) : (((session.user as any).roles as string[]) || []);
-    const isCallerSuperAdmin = callerRoles.includes('superadmin');
-    const isCallerHrAdmin = callerRoles.includes('hr_admin');
-
-    if (!isCallerSuperAdmin && !isCallerHrAdmin) {
-      return NextResponse.json({ error: 'Forbidden: Admin access required' }, { status: 403 });
-    }
     const targetUser = await User.findById(id);
     if (!targetUser) {
       return NextResponse.json({ error: 'Admin not found' }, { status: 404 });
@@ -89,10 +92,45 @@ export async function PATCH(
       updates.lockedUntil = null;
     }
 
-    // 4. Name / Department / Location updates
-    if (body.name?.trim()) updates.name = body.name.trim();
-    if (body.department?.trim()) updates.department = body.department.trim();
-    if (body.location?.trim()) updates.location = body.location.trim();
+    // 4. Name / Staff ID / Email / Department / Location updates
+    if (typeof body.name === 'string') {
+      const cleanName = body.name.trim();
+      if (!cleanName) {
+        return NextResponse.json({ error: 'Full name cannot be empty.' }, { status: 400 });
+      }
+      updates.name = cleanName;
+    }
+
+    if (typeof body.staffId === 'string') {
+      const cleanStaffId = body.staffId.trim().toUpperCase();
+      if (!cleanStaffId) {
+        return NextResponse.json({ error: 'Staff ID cannot be empty.' }, { status: 400 });
+      }
+      if (cleanStaffId !== targetUser.staffId) {
+        const dupStaff = await User.findOne({ staffId: cleanStaffId, _id: { $ne: targetUser._id } }).select('_id');
+        if (dupStaff) {
+          return NextResponse.json({ error: `Staff ID ${cleanStaffId} is already assigned to another user.` }, { status: 409 });
+        }
+        updates.staffId = cleanStaffId;
+      }
+    }
+
+    if (typeof body.email === 'string') {
+      const cleanEmail = body.email.trim().toLowerCase();
+      if (!cleanEmail || !cleanEmail.includes('@')) {
+        return NextResponse.json({ error: 'Please provide a valid work email address.' }, { status: 400 });
+      }
+      if (cleanEmail !== targetUser.email) {
+        const dupEmail = await User.findOne({ email: cleanEmail, _id: { $ne: targetUser._id } }).select('_id');
+        if (dupEmail) {
+          return NextResponse.json({ error: `Email ${cleanEmail} is already used by another account.` }, { status: 409 });
+        }
+        updates.email = cleanEmail;
+      }
+    }
+
+    if (typeof body.department === 'string') updates.department = body.department.trim();
+    if (typeof body.location === 'string') updates.location = body.location.trim();
 
     // 5. Role updates (Only superadmin can promote/demote superadmin role)
     if (body.role) {
@@ -149,30 +187,31 @@ export async function PATCH(
 }
 
 export async function DELETE(
-  request: NextRequest,
+  _request: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
     const session = await auth();
-    if (!session?.user) {
+    const caller = await resolveCallerAuth(session);
+    if (!caller) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
 
     const { id } = await params;
-    const callerId = session.user.id;
-
-    await connectDB();
-    const dbCaller = await User.findById(callerId);
-    const callerRoles = dbCaller ? Array.from(dbCaller.roles).map(String) : (((session.user as any).roles as string[]) || []);
-    const isCallerSuperAdmin = callerRoles.includes('superadmin');
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return NextResponse.json({ error: 'Invalid admin ID' }, { status: 400 });
+    }
+    const callerId = caller.userId;
 
     // Only superadmins can delete or deactivate admin accounts completely
-    if (!isCallerSuperAdmin) {
+    if (!isSuperAdminRole(caller.roles)) {
       return NextResponse.json(
         { error: 'Forbidden: Only Superadmins can remove administrators.' },
         { status: 403 }
       );
     }
+
+    await connectDB();
 
     if (id === callerId) {
       return NextResponse.json(

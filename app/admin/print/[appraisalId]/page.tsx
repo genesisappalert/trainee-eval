@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import { OfficialTraineeDocument, OfficialSupervisorDocument } from '@/components/OfficialFormDocument';
+import { computeTraineeSelfScore, computeSupervisorEvalScore } from '@/lib/forms/definitions';
 
 export default function PrintableAppraisalPage() {
   const params = useParams();
@@ -88,10 +89,12 @@ export default function PrintableAppraisalPage() {
     location: supervisorAnswers?.s_location || appraisal.location,
     answers: supervisorAnswers || {},
     signatureDataUrl: supervisorSignatureSvg || supervisorAnswers?.s_signature_svg || supervisorAnswers?.s_signature,
+    traineeScore: computeTraineeSelfScore(activeTraineeAnswers),
+    supervisorScore: computeSupervisorEvalScore(supervisorAnswers),
   };
 
   return (
-    <div style={{ background: '#525659', minHeight: '100vh', padding: '24px 0' }}>
+    <div className="print-sheet-shell" style={{ background: '#525659', minHeight: '100vh', padding: '24px 0' }}>
       {/* Control Toolbar (hidden during print) */}
       <div
         className="no-print"
@@ -218,13 +221,13 @@ export default function PrintableAppraisalPage() {
       {/* Render Document(s) */}
       <div className="printable-documents-wrapper">
         {(activeView === 'both' || activeView === 'supervisor') && (
-          <div style={{ marginBottom: activeView === 'both' ? 36 : 0 }}>
+          <div className="doc-section-group">
             <OfficialSupervisorDocument data={supervisorDocData} isInteractive={false} />
           </div>
         )}
 
         {(activeView === 'both' || activeView === 'trainee') && (
-          <div>
+          <div className="doc-section-group">
             <OfficialTraineeDocument data={traineeDocData} isInteractive={false} />
           </div>
         )}

@@ -3,6 +3,7 @@
 import { Suspense, useEffect, useState, useMemo, useRef } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { OfficialTraineeDocument, OfficialSupervisorDocument } from '@/components/OfficialFormDocument';
+import { computeTraineeSelfScore, computeSupervisorEvalScore } from '@/lib/forms/definitions';
 
 function BulkPrintContent() {
   const router = useRouter();
@@ -218,21 +219,22 @@ function BulkPrintContent() {
       location: supervisorAnswers?.s_location || appraisal.location,
       answers: supervisorAnswers || {},
       signatureDataUrl: supervisorSignatureSvg || supervisorAnswers?.s_signature_svg || supervisorAnswers?.s_signature,
+      traineeScore: computeTraineeSelfScore(activeTraineeAnswers),
+      supervisorScore: computeSupervisorEvalScore(supervisorAnswers),
     };
 
     return (
       <div key={appraisal._id} className="bulk-print-item">
         {/* Supervisor Form */}
         {(activeFormView === 'both' || activeFormView === 'supervisor') && (
-          <div>
+          <div className="doc-section-group">
             <OfficialSupervisorDocument data={supervisorDocData} isInteractive={false} />
-            {activeFormView === 'both' && <div className="bulk-page-break" />}
           </div>
         )}
 
         {/* Trainee Form */}
         {(activeFormView === 'both' || activeFormView === 'trainee') && (
-          <div>
+          <div className="doc-section-group">
             <OfficialTraineeDocument data={traineeDocData} isInteractive={false} />
           </div>
         )}
@@ -241,7 +243,7 @@ function BulkPrintContent() {
   };
 
   return (
-    <div style={{ background: '#525659', minHeight: '100vh', padding: '24px 0 60px 0' }}>
+    <div className="print-sheet-shell" style={{ background: '#525659', minHeight: '100vh', padding: '24px 0 60px 0' }}>
       {/* Top Main Toolbar (no-print) */}
       <div
         className="no-print"

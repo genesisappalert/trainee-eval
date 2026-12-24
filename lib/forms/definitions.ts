@@ -608,3 +608,87 @@ export const SUPERVISOR_STEPS = [
     fields: ['s_signature'],
   },
 ];
+
+export const SUPERVISOR_RECOMMENDATION_OPTIONS = [
+  { id: 'fast_track', label: 'Fast Track to Unit Head' },
+  { id: 'confirm_promotion', label: 'Confirm Appointment' },
+  { id: 'retain_on_track', label: 'Continue Programme / On Track for Standard Confirmation' },
+  { id: 'extend_probation', label: 'Extend Probationary Period (requires 90-day PIP)' },
+  { id: 'reassign_unit', label: 'Reassign to Alternative Business Unit or Function' },
+  { id: 'discontinue', label: 'Discontinue from Management Trainee Programme' },
+] as const;
+
+export function getSupervisorRecommendationLabel(id?: string | null): string | null {
+  if (!id) return null;
+  const found = SUPERVISOR_RECOMMENDATION_OPTIONS.find((opt) => opt.id === id);
+  return found ? found.label : id;
+}
+
+/** Compute mean trainee self-rating (1-5) matching Report Analytics logic. */
+export function computeTraineeSelfScore(answers?: Record<string, unknown> | null): number | null {
+  if (!answers) return null;
+  let sum = 0;
+  let count = 0;
+  for (let i = 1; i <= 5; i++) {
+    const val = Number(answers[`t_r${i}`]);
+    if (!Number.isNaN(val) && val >= 1 && val <= 5) {
+      sum += val;
+      count++;
+    }
+  }
+  return count > 0 ? Number((sum / count).toFixed(2)) : null;
+}
+
+/** Compute mean supervisor competency rating (1-5) matching Report Analytics logic. */
+export function computeSupervisorEvalScore(answers?: Record<string, unknown> | null): number | null {
+  if (!answers) return null;
+  let sum = 0;
+  let count = 0;
+  for (let i = 1; i <= 7; i++) {
+    const val = Number(answers[`s_r${i}`]);
+    if (!Number.isNaN(val) && val >= 1 && val <= 5) {
+      sum += val;
+      count++;
+    }
+  }
+  return count > 0 ? Number((sum / count).toFixed(2)) : null;
+}
+
+/** Validate required fields on the given 1-indexed Supervisor assessment step (Steps 1-5). */
+export function validateSupervisorStep(
+  stepNum: number,
+  answers: Record<string, unknown>
+): string | null {
+  if (stepNum === 1) {
+    const missingCount = [1, 2, 3, 4, 5, 6, 7].filter((i) => !answers[`s_r${i}`]).length;
+    if (missingCount > 0) {
+      return `Please select a 1–5 rating for all 7 performance competencies (${missingCount} remaining) before continuing.`;
+    }
+  } else if (stepNum === 2) {
+    const missing = ['s_q1a', 's_q1b', 's_q1c'].filter(
+      (k) => !String(answers[k] ?? '').trim()
+    );
+    if (missing.length > 0) {
+      return 'Please fill in all three key strengths before continuing to the next page.';
+    }
+  } else if (stepNum === 3) {
+    if (!String(answers.s_q_dev ?? '').trim() || !String(answers.s_q2 ?? '').trim()) {
+      return 'Please complete both development areas and recommended training before continuing.';
+    }
+  } else if (stepNum === 4) {
+    if (!answers.s_overall) {
+      return 'Please select an Overall Performance Rating before continuing.';
+    }
+    if (!answers.s_recommendation) {
+      return 'Please select a Recommendation on Trainee Status before continuing.';
+    }
+  } else if (stepNum === 5) {
+    if (!String(answers.s_signature_name ?? '').trim()) {
+      return 'Please enter your full name in the signature declaration.';
+    }
+    if (!answers.s_signature_svg) {
+      return 'Please draw or type your signature before submitting.';
+    }
+  }
+  return null;
+}

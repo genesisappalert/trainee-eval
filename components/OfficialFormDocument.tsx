@@ -1,6 +1,10 @@
 'use client';
 
 import React from 'react';
+import {
+  SUPERVISOR_RECOMMENDATION_OPTIONS,
+  computeSupervisorEvalScore,
+} from '@/lib/forms/definitions';
 
 function safeSignatureUrl(value: unknown): string | null {
   if (typeof value !== 'string') return null;
@@ -59,6 +63,8 @@ export interface OfficialSupervisorDocProps {
     location?: string;
     answers?: Record<string, any>;
     signatureDataUrl?: string | null;
+    traineeScore?: number | null;
+    supervisorScore?: number | null;
   };
   isInteractive?: boolean;
   onAnswerChange?: (fieldId: string, value: any) => void;
@@ -141,13 +147,9 @@ export function OfficialSupervisorDocument({
     { id: 'unsatisfactory', label: 'Unsatisfactory' },
   ];
 
-  const supervisorRecommendationOptions = [
-    { id: 'confirm_promotion', label: 'Confirm Appointment / Fast-Track Promotion to Unit Lead' },
-    { id: 'retain_on_track', label: 'Continue Programme / On Track for Standard Confirmation' },
-    { id: 'extend_probation', label: 'Extend Probationary Period (requires 90-day PIP)' },
-    { id: 'reassign_unit', label: 'Reassign to Alternative Business Unit or Function' },
-    { id: 'discontinue', label: 'Discontinue from Management Trainee Programme' },
-  ];
+  const resolvedSupervisorScore =
+    data.supervisorScore !== undefined ? data.supervisorScore : computeSupervisorEvalScore(a);
+  const resolvedTraineeScore = data.traineeScore !== undefined ? data.traineeScore : null;
 
   return (
     <div className="official-document-container">
@@ -368,7 +370,7 @@ export function OfficialSupervisorDocument({
         </table>
 
         {/* Question 1: Key Strengths */}
-        <div className="doc-question-block" style={{ marginTop: 20 }}>
+        <div className="doc-question-block" style={{ marginTop: 12 }}>
           <div className="doc-question-title">1. What are the trainee&apos;s three key strengths?</div>
           <div className="doc-lined-subrow">
             <span className="doc-bold" style={{ minWidth: 20 }}>a.</span>
@@ -415,7 +417,7 @@ export function OfficialSupervisorDocument({
         </div>
 
         {/* Question 2: Areas for Improvement */}
-        <div className="doc-question-block" style={{ marginTop: 20 }}>
+        <div className="doc-question-block" style={{ marginTop: 12 }}>
           <div className="doc-question-title">
             2. Specific areas requiring improvement or behavioural development:
           </div>
@@ -435,7 +437,7 @@ export function OfficialSupervisorDocument({
         </div>
 
         {/* Question 3: Learning & Development Resources */}
-        <div className="doc-question-block" style={{ marginTop: 20 }}>
+        <div className="doc-question-block" style={{ marginTop: 12 }}>
           <div className="doc-question-title">
             3. What specific training, skill-building, or mentoring resources should the Learning & Development team provide over the next quarter to support this trainee?
           </div>
@@ -455,7 +457,7 @@ export function OfficialSupervisorDocument({
         </div>
 
         {/* Question 4: Overall Performance Rating */}
-        <div className="doc-question-block" style={{ marginTop: 20 }}>
+        <div className="doc-question-block" style={{ marginTop: 12 }}>
           <div className="doc-question-title">
             4. Overall, how would you rate the performance of your trainee so far?
           </div>
@@ -477,12 +479,12 @@ export function OfficialSupervisorDocument({
         </div>
 
         {/* Question 5: Recommendation on Trainee Status */}
-        <div className="doc-question-block" style={{ marginTop: 18 }}>
+        <div className="doc-question-block" style={{ marginTop: 14 }}>
           <div className="doc-question-title">
             5. Recommendation on Trainee Status:
           </div>
-          <div className="doc-checkbox-list" style={{ gap: 4, marginTop: 6 }}>
-            {supervisorRecommendationOptions.map((opt) => {
+          <div className="doc-checkbox-list" style={{ gap: 3, marginTop: 5 }}>
+            {SUPERVISOR_RECOMMENDATION_OPTIONS.map((opt) => {
               const checked = a.s_recommendation === opt.id;
               return (
                 <div
@@ -498,8 +500,28 @@ export function OfficialSupervisorDocument({
           </div>
         </div>
 
+        {/* Platform Analytics Score Summary (Trainee & Supervisor) */}
+        <div className="doc-score-summary">
+          <div className="doc-score-row">
+            <span className="doc-bold">Trainee Score:</span>
+            <span className="doc-bold">
+              {resolvedTraineeScore !== null && resolvedTraineeScore !== undefined
+                ? `${resolvedTraineeScore.toFixed(2)} / 5.0`
+                : '—'}
+            </span>
+          </div>
+          <div className="doc-score-row">
+            <span className="doc-bold">Supervisor Score:</span>
+            <span className="doc-bold">
+              {resolvedSupervisorScore !== null && resolvedSupervisorScore !== undefined
+                ? `${resolvedSupervisorScore.toFixed(2)} / 5.0`
+                : '—'}
+            </span>
+          </div>
+        </div>
+
         {/* Supervisor Signature Row */}
-        <div className="doc-signature-block" style={{ marginTop: 22 }}>
+        <div className="doc-signature-block" style={{ marginTop: 16 }}>
           <div className="doc-signature-left">
             <span className="doc-bold">Supervisor Signature:</span>
             <div
@@ -814,7 +836,7 @@ export function OfficialTraineeDocument({
         </table>
 
         {/* Question 1 subrows (a, b, c) */}
-        <div className="doc-question-block" style={{ marginTop: 20 }}>
+        <div className="doc-question-block" style={{ marginTop: 14 }}>
           <div className="doc-lined-subrow">
             <span className="doc-bold" style={{ minWidth: 20 }}>a.</span>
             {isInteractive ? (
@@ -860,7 +882,7 @@ export function OfficialTraineeDocument({
         </div>
 
         {/* Question 2: Workflow changes */}
-        <div className="doc-question-block" style={{ marginTop: 20 }}>
+        <div className="doc-question-block" style={{ marginTop: 14 }}>
           <div className="doc-question-title">
             2. Have you identified or implemented any workflow changes, cost-saving initiatives, or operational improvements since joining your department?
           </div>
@@ -880,7 +902,7 @@ export function OfficialTraineeDocument({
         </div>
 
         {/* Question 3: Learning experience */}
-        <div className="doc-question-block" style={{ marginTop: 20 }}>
+        <div className="doc-question-block" style={{ marginTop: 14 }}>
           <div className="doc-question-title">
             3. What can your supervisor or business unit do differently to improve your learning experience?
           </div>
@@ -900,7 +922,7 @@ export function OfficialTraineeDocument({
         </div>
 
         {/* Question 4: Additional resources */}
-        <div className="doc-question-block" style={{ marginTop: 20 }}>
+        <div className="doc-question-block" style={{ marginTop: 14 }}>
           <div className="doc-question-title">
             4. What additional resources, cross-functional exposure, or leadership opportunities would help accelerate your readiness for managerial roles in the next 6–12 months?
           </div>
@@ -920,7 +942,7 @@ export function OfficialTraineeDocument({
         </div>
 
         {/* Question 5: Overall rating */}
-        <div className="doc-question-block" style={{ marginTop: 20 }}>
+        <div className="doc-question-block" style={{ marginTop: 14 }}>
           <div className="doc-question-title">
             5. Overall, how would you rate your MTP experience so far?
           </div>
@@ -942,7 +964,7 @@ export function OfficialTraineeDocument({
         </div>
 
         {/* Trainee Signature Row */}
-        <div className="doc-signature-block">
+        <div className="doc-signature-block" style={{ marginTop: 20 }}>
           <div className="doc-signature-left">
             <span className="doc-bold">Management Trainee Signature:</span>
             <div
@@ -967,6 +989,8 @@ export function OfficialTraineeDocument({
             </div>
           </div>
         </div>
+
+        <div className="doc-page-footer-num">2</div>
       </div>
     </div>
   );

@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
 import { useSession } from 'next-auth/react';
 
 interface AdminItem {
@@ -19,7 +19,7 @@ interface AdminItem {
 }
 
 export default function AdminsManagementPage() {
-  const { data: session } = useSession();
+  const { data: session, update: updateSession } = useSession();
   const [admins, setAdmins] = useState<AdminItem[]>([]);
   const [callerIsSuperAdmin, setCallerIsSuperAdmin] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -62,6 +62,68 @@ export default function AdminsManagementPage() {
   const [showResetPass, setShowResetPass] = useState(false);
   const [resetting, setResetting] = useState(false);
   const [resetError, setResetError] = useState<string | null>(null);
+
+  // Edit Administrator Modal
+  const [editModalAdmin, setEditModalAdmin] = useState<AdminItem | null>(null);
+  const [editName, setEditName] = useState('');
+  const [editStaffId, setEditStaffId] = useState('');
+  const [editEmail, setEditEmail] = useState('');
+  const [editDepartment, setEditDepartment] = useState('');
+  const [editLocation, setEditLocation] = useState('');
+  const [editRole, setEditRole] = useState<'superadmin' | 'hr_admin'>('hr_admin');
+  const [editing, setEditing] = useState(false);
+  const [editError, setEditError] = useState<string | null>(null);
+
+  // 3-dot row action dropdown state
+  const [openMenu, setOpenMenu] = useState<{
+    admin: AdminItem;
+    top: number;
+    right: number;
+    openUp: boolean;
+  } | null>(null);
+  const menuCloseTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const cancelMenuClose = () => {
+    if (menuCloseTimer.current) {
+      clearTimeout(menuCloseTimer.current);
+      menuCloseTimer.current = null;
+    }
+  };
+
+  const scheduleMenuClose = () => {
+    cancelMenuClose();
+    menuCloseTimer.current = setTimeout(() => {
+      setOpenMenu(null);
+    }, 150);
+  };
+
+  const openActionMenuFor = (admin: AdminItem, el: HTMLElement) => {
+    cancelMenuClose();
+    const rect = el.getBoundingClientRect();
+    const openUp = typeof window !== 'undefined' && window.innerHeight - rect.bottom < 250;
+    setOpenMenu({
+      admin,
+      top: openUp ? rect.top - 6 : rect.bottom + 6,
+      right: typeof window !== 'undefined' ? Math.max(12, window.innerWidth - rect.right) : 24,
+      openUp,
+    });
+  };
+
+  useEffect(() => {
+    if (!openMenu) return;
+    const close = () => setOpenMenu(null);
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') close();
+    };
+    window.addEventListener('click', close);
+    window.addEventListener('scroll', close, true);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('click', close);
+      window.removeEventListener('scroll', close, true);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [openMenu]);
 
   // Custom Confirmation Alert Modal State
   const [confirmDialog, setConfirmDialog] = useState<{
@@ -404,6 +466,61 @@ GEN-ROOT-004, Ibrahim Musa, ibrahim.musa@genesisgroup.com, Executive Management,
       setResetError(err.message);
     } finally {
       setResetting(false);
+    }
+  };
+
+  const openEditModal = (admin: AdminItem) => {
+    setEditError(null);
+    setEditModalAdmin(admin);
+    setEditName(admin.name || '');
+    setEditStaffId(admin.staffId || '');
+    setEditEmail(admin.email || '');
+    setEditDepartment(admin.department || '');
+    setEditLocation(admin.location || '');
+    setEditRole(admin.roles.includes('superadmin') ? 'superadmin' : 'hr_admin');
+  };
+
+  const handleEditSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editModalAdmin) return;
+    setEditError(null);
+
+    if (!editName.trim() || !editStaffId.trim() || !editEmail.trim()) {
+      setEditError('Full Name, Staff ID, and Work Email are required.');
+      return;
+    }
+
+    try {
+      setEditing(true);
+      const payload: Record<string, unknown> = {
+        name: editName.trim(),
+        staffId: editStaffId.trim().toUpperCase(),
+        email: editEmail.trim().toLowerCase(),
+        department: editDepartment.trim(),
+        location: editLocation.trim(),
+      };
+      if (callerIsSuperAdmin && editModalAdmin._id !== currentUserId) {
+        payload.role = editRole;
+      }
+
+      const res = await fetch(`/api/admins/${editModalAdmin._id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Failed to update administrator');
+
+      if (editModalAdmin._id === currentUserId) {
+        await updateSession();
+      }
+      triggerToast(`Updated profile for ${editName.trim()}.`);
+      setEditModalAdmin(null);
+      fetchAdmins();
+    } catch (err: any) {
+      setEditError(err.message);
+    } finally {
+      setEditing(false);
     }
   };
 
@@ -1036,92 +1153,43 @@ GEN-ROOT-004, Ibrahim Musa, ibrahim.musa@genesisgroup.com, Executive Management,
 
                       {/* Actions */}
                       <td style={{ padding: '14px 18px', textAlign: 'right' }}>
-                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 6 }}>
-                          {isLocked && (
-                            <button
-                              onClick={() => handleUnlockAccount(admin)}
-                              style={{
-                                padding: '5px 10px',
-                                borderRadius: 6,
-                                border: '1px solid #D97706',
-                                background: 'transparent',
-                                color: '#D97706',
-                                fontSize: 12,
-                                fontWeight: 700,
-                                cursor: 'pointer',
-                              }}
-                            >
-                              Unlock
-                            </button>
-                          )}
-
+                        <div
+                          style={{ display: 'inline-block' }}
+                          onMouseEnter={(e) => openActionMenuFor(admin, e.currentTarget)}
+                          onMouseLeave={scheduleMenuClose}
+                          onClick={(e) => e.stopPropagation()}
+                        >
                           <button
-                            onClick={() => {
-                              setResetModalAdmin(admin);
-                              setResetPasswordVal('');
-                              setResetError(null);
+                            type="button"
+                            aria-label={`Actions for ${admin.name}`}
+                            aria-expanded={openMenu?.admin._id === admin._id}
+                            onClick={(e) => {
+                              if (openMenu?.admin._id === admin._id) {
+                                setOpenMenu(null);
+                              } else {
+                                openActionMenuFor(admin, e.currentTarget);
+                              }
                             }}
-                            title="Reset admin password"
                             style={{
-                              padding: '6px 10px',
-                              borderRadius: 6,
-                              border: '1px solid var(--border)',
-                              background: 'var(--bg)',
-                              color: 'var(--text)',
-                              fontSize: 12,
-                              fontWeight: 600,
+                              width: 34,
+                              height: 34,
+                              borderRadius: 8,
+                              border: `1px solid ${openMenu?.admin._id === admin._id ? 'var(--accent-border)' : 'var(--border)'}`,
+                              background: openMenu?.admin._id === admin._id ? 'var(--accent-dim)' : 'var(--bg-3)',
+                              color: openMenu?.admin._id === admin._id ? 'var(--accent)' : 'var(--text-muted)',
                               cursor: 'pointer',
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                              transition: 'all 0.15s ease',
                             }}
                           >
-                            Reset Password
+                            <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
+                              <circle cx="12" cy="5" r="2" />
+                              <circle cx="12" cy="12" r="2" />
+                              <circle cx="12" cy="19" r="2" />
+                            </svg>
                           </button>
-
-                          {/* Only allow deactivation/deletion if not current user */}
-                          {!isCurrent && (
-                            <>
-                              <button
-                                onClick={() => handleToggleActiveClick(admin)}
-                                style={{
-                                  padding: '6px 10px',
-                                  borderRadius: 6,
-                                  border: admin.active
-                                    ? '1px solid rgba(220, 38, 38, 0.3)'
-                                    : '1px solid rgba(22, 163, 74, 0.3)',
-                                  background: 'transparent',
-                                  color: admin.active ? 'var(--danger, #DC2626)' : 'var(--success, #16A34A)',
-                                  fontSize: 12,
-                                  fontWeight: 700,
-                                  cursor: 'pointer',
-                                }}
-                              >
-                                {admin.active ? 'Deactivate' : 'Reactivate'}
-                              </button>
-
-                              <button
-                                onClick={() => handleDeleteAdminClick(admin)}
-                                title="Permanently delete administrator"
-                                style={{
-                                  padding: '6px 10px',
-                                  borderRadius: 6,
-                                  border: '1px solid rgba(220, 38, 38, 0.25)',
-                                  background: 'rgba(220, 38, 38, 0.05)',
-                                  color: 'var(--danger, #DC2626)',
-                                  fontSize: 12,
-                                  fontWeight: 700,
-                                  cursor: 'pointer',
-                                  display: 'flex',
-                                  alignItems: 'center',
-                                  gap: 4,
-                                }}
-                              >
-                                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                                  <polyline points="3 6 5 6 21 6" />
-                                  <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
-                                </svg>
-                                Delete
-                              </button>
-                            </>
-                          )}
                         </div>
                       </td>
                     </tr>
@@ -2382,6 +2450,397 @@ GEN-ROOT-004, Ibrahim Musa, ibrahim.musa@genesisgroup.com, Executive Management,
                 </div>
               </form>
             )}
+          </div>
+        </div>
+      )}
+
+      {/* ROW ACTIONS FLOATING DROPDOWN */}
+      {openMenu && (() => {
+        const admin = openMenu.admin;
+        const isSuper = admin.roles.includes('superadmin');
+        const isCurrent = admin._id === currentUserId;
+        const isLocked = Boolean(admin.lockedUntil && new Date(admin.lockedUntil) > new Date());
+        const canModifyTarget = !isSuper || callerIsSuperAdmin;
+
+        return (
+          <div
+            onMouseEnter={cancelMenuClose}
+            onMouseLeave={scheduleMenuClose}
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              position: 'fixed',
+              top: openMenu.top,
+              right: openMenu.right,
+              transform: openMenu.openUp ? 'translateY(-100%)' : 'none',
+              minWidth: 215,
+              background: 'var(--bg-card)',
+              border: '1px solid var(--border)',
+              borderRadius: 12,
+              boxShadow: 'var(--shadow-xl)',
+              padding: 6,
+              zIndex: 950,
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 2,
+            }}
+          >
+            {canModifyTarget ? (
+              <>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOpenMenu(null);
+                    openEditModal(admin);
+                  }}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 10,
+                    width: '100%',
+                    textAlign: 'left',
+                    padding: '8px 10px',
+                    borderRadius: 8,
+                    border: 'none',
+                    background: 'transparent',
+                    fontSize: 12.5,
+                    fontWeight: 600,
+                    color: 'var(--text)',
+                    cursor: 'pointer',
+                  }}
+                  onMouseEnter={(e) => (e.currentTarget.style.background = 'var(--bg-3)')}
+                  onMouseLeave={(e) => (e.currentTarget.style.background = 'transparent')}
+                >
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                    <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" />
+                    <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z" />
+                  </svg>
+                  Edit Profile &amp; Login
+                </button>
+
+                {isLocked && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOpenMenu(null);
+                      void handleUnlockAccount(admin);
+                    }}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 10,
+                      width: '100%',
+                      textAlign: 'left',
+                      padding: '8px 10px',
+                      borderRadius: 8,
+                      border: 'none',
+                      background: 'transparent',
+                      fontSize: 12.5,
+                      fontWeight: 600,
+                      color: '#D97706',
+                      cursor: 'pointer',
+                    }}
+                    onMouseEnter={(e) => (e.currentTarget.style.background = 'var(--warning-dim)')}
+                    onMouseLeave={(e) => (e.currentTarget.style.background = 'transparent')}
+                  >
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                      <rect x="3" y="11" width="18" height="11" rx="2" ry="2" />
+                      <path d="M7 11V7a5 5 0 0 1 9.9-1" />
+                    </svg>
+                    Unlock Account
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOpenMenu(null);
+                    setResetModalAdmin(admin);
+                    setResetPasswordVal('');
+                    setResetError(null);
+                  }}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 10,
+                    width: '100%',
+                    textAlign: 'left',
+                    padding: '8px 10px',
+                    borderRadius: 8,
+                    border: 'none',
+                    background: 'transparent',
+                    fontSize: 12.5,
+                    fontWeight: 500,
+                    color: 'var(--text)',
+                    cursor: 'pointer',
+                  }}
+                  onMouseEnter={(e) => (e.currentTarget.style.background = 'var(--bg-3)')}
+                  onMouseLeave={(e) => (e.currentTarget.style.background = 'transparent')}
+                >
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                    <path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4" />
+                  </svg>
+                  Reset Password
+                </button>
+
+                {!isCurrent && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setOpenMenu(null);
+                        handleToggleActiveClick(admin);
+                      }}
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: 10,
+                        width: '100%',
+                        textAlign: 'left',
+                        padding: '8px 10px',
+                        borderRadius: 8,
+                        border: 'none',
+                        background: 'transparent',
+                        fontSize: 12.5,
+                        fontWeight: 500,
+                        color: admin.active ? '#D97706' : 'var(--success)',
+                        cursor: 'pointer',
+                      }}
+                      onMouseEnter={(e) => (e.currentTarget.style.background = 'var(--bg-3)')}
+                      onMouseLeave={(e) => (e.currentTarget.style.background = 'transparent')}
+                    >
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                        <circle cx="12" cy="12" r="10" />
+                        {admin.active ? <line x1="4.93" y1="4.93" x2="19.07" y2="19.07" /> : <polyline points="9 12 11 14 15 10" />}
+                      </svg>
+                      {admin.active ? 'Deactivate Account' : 'Reactivate Account'}
+                    </button>
+
+                    <div style={{ height: 1, background: 'var(--border)', margin: '4px 6px' }} />
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setOpenMenu(null);
+                        handleDeleteAdminClick(admin);
+                      }}
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: 10,
+                        width: '100%',
+                        textAlign: 'left',
+                        padding: '8px 10px',
+                        borderRadius: 8,
+                        border: 'none',
+                        background: 'transparent',
+                        fontSize: 12.5,
+                        fontWeight: 600,
+                        color: 'var(--danger)',
+                        cursor: 'pointer',
+                      }}
+                      onMouseEnter={(e) => (e.currentTarget.style.background = 'var(--danger-dim)')}
+                      onMouseLeave={(e) => (e.currentTarget.style.background = 'transparent')}
+                    >
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                        <polyline points="3 6 5 6 21 6" />
+                        <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
+                      </svg>
+                      Delete Administrator
+                    </button>
+                  </>
+                )}
+              </>
+            ) : (
+              <div style={{ padding: '8px 10px', fontSize: 12, color: 'var(--text-dim)' }}>
+                Superadmin access required to modify Root accounts.
+              </div>
+            )}
+          </div>
+        );
+      })()}
+
+      {/* EDIT ADMINISTRATOR PROFILE MODAL */}
+      {editModalAdmin && (
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            background: 'rgba(0, 0, 0, 0.65)',
+            backdropFilter: 'blur(4px)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            zIndex: 1000,
+            padding: 16,
+          }}
+        >
+          <div
+            style={{
+              background: 'var(--bg-card)',
+              borderRadius: 16,
+              maxWidth: 520,
+              width: '100%',
+              border: '1px solid var(--border)',
+              boxShadow: '0 20px 40px rgba(0,0,0,0.3)',
+              overflow: 'hidden',
+            }}
+          >
+            <div
+              style={{
+                padding: '20px 24px',
+                borderBottom: '1px solid var(--border)',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+              }}
+            >
+              <div>
+                <h2 style={{ margin: 0, fontSize: 18, fontWeight: 800, color: 'var(--text)' }}>
+                  Edit Administrator Profile
+                </h2>
+                <p style={{ margin: '4px 0 0 0', fontSize: 12.5, color: 'var(--text-dim)' }}>
+                  Update display name, login Staff ID, email, or unit assignment.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditModalAdmin(null)}
+                style={{
+                  background: 'none',
+                  border: 'none',
+                  fontSize: 20,
+                  color: 'var(--text-dim)',
+                  cursor: 'pointer',
+                  padding: 4,
+                }}
+              >
+                ✕
+              </button>
+            </div>
+
+            <form onSubmit={handleEditSubmit} style={{ padding: 24 }}>
+              {editError && (
+                <div
+                  style={{
+                    padding: '10px 14px',
+                    borderRadius: 8,
+                    background: 'var(--danger-dim)',
+                    border: '1px solid rgba(220, 38, 38, 0.3)',
+                    color: 'var(--danger)',
+                    fontSize: 12.5,
+                    fontWeight: 600,
+                    marginBottom: 16,
+                  }}
+                >
+                  {editError}
+                </div>
+              )}
+
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1.6fr', gap: 12, marginBottom: 14 }}>
+                <div>
+                  <label style={{ display: 'block', fontSize: 12, fontWeight: 700, color: 'var(--text)', marginBottom: 6 }}>
+                    Login Staff ID *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={editStaffId}
+                    onChange={(e) => setEditStaffId(e.target.value.toUpperCase())}
+                    className="gh-input"
+                    style={{ fontFamily: 'var(--font-mono)', padding: '9px 12px', fontSize: 13 }}
+                  />
+                </div>
+                <div>
+                  <label style={{ display: 'block', fontSize: 12, fontWeight: 700, color: 'var(--text)', marginBottom: 6 }}>
+                    Full Name *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={editName}
+                    onChange={(e) => setEditName(e.target.value)}
+                    className="gh-input"
+                    style={{ padding: '9px 12px', fontSize: 13 }}
+                  />
+                </div>
+              </div>
+
+              <div style={{ marginBottom: 14 }}>
+                <label style={{ display: 'block', fontSize: 12, fontWeight: 700, color: 'var(--text)', marginBottom: 6 }}>
+                  Work Email *
+                </label>
+                <input
+                  type="email"
+                  required
+                  value={editEmail}
+                  onChange={(e) => setEditEmail(e.target.value.toLowerCase())}
+                  className="gh-input"
+                  style={{ padding: '9px 12px', fontSize: 13 }}
+                />
+              </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, marginBottom: 16 }}>
+                <div>
+                  <label style={{ display: 'block', fontSize: 12, fontWeight: 700, color: 'var(--text)', marginBottom: 6 }}>
+                    Department
+                  </label>
+                  <input
+                    type="text"
+                    value={editDepartment}
+                    onChange={(e) => setEditDepartment(e.target.value)}
+                    className="gh-input"
+                    style={{ padding: '9px 12px', fontSize: 13 }}
+                  />
+                </div>
+                <div>
+                  <label style={{ display: 'block', fontSize: 12, fontWeight: 700, color: 'var(--text)', marginBottom: 6 }}>
+                    Location
+                  </label>
+                  <input
+                    type="text"
+                    value={editLocation}
+                    onChange={(e) => setEditLocation(e.target.value)}
+                    className="gh-input"
+                    style={{ padding: '9px 12px', fontSize: 13 }}
+                  />
+                </div>
+              </div>
+
+              {callerIsSuperAdmin && editModalAdmin._id !== currentUserId && (
+                <div style={{ marginBottom: 18 }}>
+                  <label style={{ display: 'block', fontSize: 12, fontWeight: 700, color: 'var(--text)', marginBottom: 6 }}>
+                    Admin Role
+                  </label>
+                  <select
+                    value={editRole}
+                    onChange={(e) => setEditRole(e.target.value as 'superadmin' | 'hr_admin')}
+                    className="gh-input"
+                    style={{ padding: '9px 12px', fontSize: 13, fontWeight: 600 }}
+                  >
+                    <option value="superadmin">Superadmin (Root Level)</option>
+                    <option value="hr_admin">HR Admin (Standard)</option>
+                  </select>
+                </div>
+              )}
+
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, marginTop: 20 }}>
+                <button
+                  type="button"
+                  onClick={() => setEditModalAdmin(null)}
+                  className="gh-btn gh-btn-ghost"
+                  disabled={editing}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="gh-btn gh-btn-primary"
+                  disabled={editing}
+                >
+                  {editing ? 'Saving...' : 'Save Changes'}
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

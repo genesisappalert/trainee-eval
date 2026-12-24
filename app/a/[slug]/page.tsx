@@ -11,6 +11,7 @@ import {
   TRAINEE_V1_PURPOSE,
 } from '@/lib/forms/definitions';
 import { OfficialTraineeDocument } from '@/components/OfficialFormDocument';
+import { SignatureInput } from '@/components/SignatureInput';
 import { ThemeToggle } from '@/components/ThemeToggle';
 
 /* ── Types ─────────────────────────────────────────────────── */
@@ -36,125 +37,6 @@ function formatDate(dateStr: string) {
     month: 'long',
     year: 'numeric',
   });
-}
-
-/* ── Signature Pad Component ───────────────────────────────── */
-function SignaturePad({
-  onSign,
-  signatureData,
-}: {
-  onSign: (dataUrl: string) => void;
-  signatureData: string | null;
-}) {
-  const canvasRef = useRef<HTMLCanvasElement>(null);
-  const [isDrawing, setIsDrawing] = useState(false);
-  const [hasDrawn, setHasDrawn] = useState(!!signatureData);
-  const lastPoint = useRef<{ x: number; y: number } | null>(null);
-
-  useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
-
-    // Set canvas size
-    const rect = canvas.getBoundingClientRect();
-    canvas.width = rect.width * 2;
-    canvas.height = rect.height * 2;
-    ctx.scale(2, 2);
-    ctx.strokeStyle = '#1E293B';
-    ctx.lineWidth = 2;
-    ctx.lineCap = 'round';
-    ctx.lineJoin = 'round';
-
-    // Load existing signature
-    if (signatureData) {
-      const img = new Image();
-      img.onload = () => {
-        ctx.drawImage(img, 0, 0, rect.width, rect.height);
-      };
-      img.src = signatureData;
-    }
-  }, [signatureData]);
-
-  const getPoint = (e: React.MouseEvent | React.TouchEvent) => {
-    const canvas = canvasRef.current;
-    if (!canvas) return { x: 0, y: 0 };
-    const rect = canvas.getBoundingClientRect();
-    if ('touches' in e) {
-      return {
-        x: e.touches[0].clientX - rect.left,
-        y: e.touches[0].clientY - rect.top,
-      };
-    }
-    return {
-      x: e.clientX - rect.left,
-      y: e.clientY - rect.top,
-    };
-  };
-
-  const startDraw = (e: React.MouseEvent | React.TouchEvent) => {
-    e.preventDefault();
-    setIsDrawing(true);
-    setHasDrawn(true);
-    lastPoint.current = getPoint(e);
-  };
-
-  const draw = (e: React.MouseEvent | React.TouchEvent) => {
-    e.preventDefault();
-    if (!isDrawing || !lastPoint.current) return;
-    const canvas = canvasRef.current;
-    const ctx = canvas?.getContext('2d');
-    if (!ctx) return;
-
-    const point = getPoint(e);
-    ctx.beginPath();
-    ctx.moveTo(lastPoint.current.x, lastPoint.current.y);
-    ctx.lineTo(point.x, point.y);
-    ctx.stroke();
-    lastPoint.current = point;
-  };
-
-  const endDraw = () => {
-    setIsDrawing(false);
-    lastPoint.current = null;
-    if (canvasRef.current && hasDrawn) {
-      onSign(canvasRef.current.toDataURL('image/png'));
-    }
-  };
-
-  const clearSignature = () => {
-    const canvas = canvasRef.current;
-    const ctx = canvas?.getContext('2d');
-    if (!ctx || !canvas) return;
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
-    setHasDrawn(false);
-    onSign('');
-  };
-
-  return (
-    <div className={`signature-pad-container ${isDrawing ? 'signing' : ''}`}>
-      <canvas
-        ref={canvasRef}
-        className="signature-pad-canvas"
-        onMouseDown={startDraw}
-        onMouseMove={draw}
-        onMouseUp={endDraw}
-        onMouseLeave={endDraw}
-        onTouchStart={startDraw}
-        onTouchMove={draw}
-        onTouchEnd={endDraw}
-      />
-      {!hasDrawn && (
-        <div className="signature-pad-label">Draw your signature here</div>
-      )}
-      <div className="signature-pad-actions">
-        <button type="button" className="btn btn-secondary btn-sm" onClick={clearSignature}>
-          Clear
-        </button>
-      </div>
-    </div>
-  );
 }
 
 /* ── Main Trainee Form Page ────────────────────────────────── */
@@ -366,7 +248,10 @@ export default function TraineeFormPage() {
 
   /* ── Step navigation ───────────────────────────────────── */
   const nextStep = () => {
-    if (!validateStep(currentStep)) return;
+    if (!validateStep(currentStep)) {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    }
     saveAnswers(); // Save on step change
     setCurrentStep((prev) => Math.min(prev + 1, steps.length - 1));
     window.scrollTo(0, 0);
@@ -397,7 +282,7 @@ export default function TraineeFormPage() {
     }
 
     if (!signatureData) {
-      setValidationErrors({ t_signature: 'Please draw your signature before submitting' });
+      setValidationErrors({ t_signature: 'Please draw or type your signature before submitting' });
       setFormMode('steps');
       setCurrentStep(steps.length - 1);
       window.scrollTo(0, 0);
@@ -837,7 +722,11 @@ export default function TraineeFormPage() {
         <label className="form-label">
           Management Trainee Signature <span className="required">*</span>
         </label>
-        <SignaturePad onSign={setSignatureData} signatureData={signatureData} />
+        <SignatureInput
+          value={signatureData}
+          onChange={(val) => setSignatureData(val || null)}
+          suggestedName={answers.t_name || ''}
+        />
         {validationErrors.t_signature && (
           <div className="form-error">{validationErrors.t_signature}</div>
         )}
@@ -1065,7 +954,7 @@ export default function TraineeFormPage() {
   return (
     <div className="form-page">
       {/* Header */}
-      <div className="form-page-header">
+      <div className="form-page-header no-print">
         <div className="form-page-header-inner" style={{ display: 'flex', alignItems: 'center', gap: 16 }}>
           <div style={{
             width: 44,
@@ -1154,8 +1043,8 @@ export default function TraineeFormPage() {
 
       {/* Render Official Paper Layout OR Guided Stepper */}
       {formMode === 'paper' ? (
-        <div style={{ flex: 1, padding: '32px 16px', background: '#525659', overflowY: 'auto' }}>
-          <div style={{
+        <div className="print-sheet-shell single-official-doc" style={{ flex: 1, padding: '32px 16px', background: '#525659', overflowY: 'auto' }}>
+          <div className="no-print" style={{
             maxWidth: 820,
             margin: '0 auto 16px auto',
             display: 'flex',
@@ -1207,7 +1096,7 @@ export default function TraineeFormPage() {
             }}
           />
 
-          <div style={{ maxWidth: 820, margin: '24px auto', textAlign: 'center' }}>
+          <div className="no-print" style={{ maxWidth: 820, margin: '24px auto', textAlign: 'center' }}>
             <button
               type="button"
               className="btn btn-primary btn-lg"
@@ -1309,6 +1198,12 @@ export default function TraineeFormPage() {
               </div>
 
               {/* Navigation Footer */}
+              {Object.keys(validationErrors).length > 0 && (
+                <div className="inline-alert error" style={{ marginTop: 'var(--space-4)' }}>
+                  Please complete all required fields on this page before proceeding.
+                </div>
+              )}
+
               <div className="form-page-footer" style={{ position: 'relative', zIndex: 1 }}>
                 <button
                   className="btn btn-secondary"

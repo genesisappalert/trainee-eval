@@ -5,6 +5,7 @@ import { auth } from '@/lib/auth';
 import connectDB from '@/lib/db';
 import { Appraisal, Cycle, AuditLog, SupervisorSheet } from '@/lib/models';
 import { renderAppraisalStandaloneHtml } from '@/lib/documents/standaloneHtml';
+import { computeTraineeSelfScore, computeSupervisorEvalScore } from '@/lib/forms/definitions';
 import { hasHrViewerAccess, resolveCallerAuth } from '@/lib/security';
 
 export async function GET(request: NextRequest) {
@@ -181,6 +182,8 @@ export async function GET(request: NextRequest) {
         location: supervisorAnswers?.s_location || a.location,
         answers: supervisorAnswers || {},
         signatureDataUrl: supervisorSignatureSvg || supervisorAnswers?.s_signature_svg || supervisorAnswers?.s_signature,
+        traineeScore: computeTraineeSelfScore(activeTraineeAnswers),
+        supervisorScore: computeSupervisorEvalScore(supervisorAnswers),
       };
 
       const appraisalMeta = {

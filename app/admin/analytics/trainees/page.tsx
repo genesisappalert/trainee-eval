@@ -134,7 +134,8 @@ export default function AnalyticsTraineesPage() {
             style={{ width: 'auto', padding: '7px 12px', fontSize: 12 }}
           >
             <option value="all">All Recommendations</option>
-            <option value="confirm_promotion">Fast-Track / Confirm</option>
+            <option value="fast_track">Fast Track to Unit Head</option>
+            <option value="confirm_promotion">Confirm Appointment</option>
             <option value="retain_on_track">On Track</option>
             <option value="extend_probation">Extend Probation (PIP)</option>
             <option value="reassign_unit">Reassign Unit</option>

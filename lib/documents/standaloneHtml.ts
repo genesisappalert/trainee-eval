@@ -1,6 +1,10 @@
 import fs from 'fs';
 import path from 'path';
 import { sanitizeSignatureSrc } from '@/lib/security';
+import {
+  SUPERVISOR_RECOMMENDATION_OPTIONS,
+  computeSupervisorEvalScore,
+} from '@/lib/forms/definitions';
 
 // Cache logo base64 string
 let cachedLogoBase64: string | null = null;
@@ -126,25 +130,26 @@ export const STANDALONE_OFFICIAL_CSS = `
 
   /* Document layout */
   .official-document-container {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
+    display: block;
     width: 100%;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
   }
 
   .official-doc-page {
-    width: 100%;
-    max-width: 820px;
-    min-height: 1080px;
+    width: 210mm;
+    min-width: 210mm;
+    max-width: 210mm;
+    min-height: 297mm;
     background: #ffffff;
-    padding: 36px 44px;
-    margin: 0 auto 36px auto;
+    padding: 24px 32px;
+    margin: 0 auto 28px auto;
     box-shadow: 0 4px 24px rgba(0, 0, 0, 0.12);
     border: 1px solid #cbd5e1;
     font-family: Arial, Helvetica, sans-serif;
     color: #000000;
     position: relative;
-    line-height: 1.4;
+    line-height: 1.35;
   }
 
   .doc-header-table {
@@ -358,9 +363,28 @@ export const STANDALONE_OFFICIAL_CSS = `
     display: flex;
     justify-content: space-between;
     align-items: flex-end;
-    margin-top: 32px;
-    padding-top: 12px;
+    margin-top: 16px;
+    padding-top: 8px;
     font-size: 12.5px;
+  }
+
+  .doc-score-summary {
+    margin-top: 12px;
+    padding: 7px 12px;
+    border: 1px solid #000;
+    background-color: #f8fafc !important;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    font-size: 12px;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+
+  .doc-score-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
   }
 
   .doc-signature-left {
@@ -402,14 +426,13 @@ export const STANDALONE_OFFICIAL_CSS = `
     text-align: right;
     font-size: 12px;
     font-weight: 600;
-    margin-top: 16px;
+    margin-top: 10px;
     padding-right: 6px;
   }
 
-  .doc-page-divider {
-    page-break-after: always !important;
-    break-after: page !important;
-    height: 0;
+  @page {
+    size: A4 portrait;
+    margin: 8mm;
   }
 
   /* Native Browser Print Optimization */
@@ -425,29 +448,39 @@ export const STANDALONE_OFFICIAL_CSS = `
       margin: 0 !important;
     }
 
+    .standalone-content {
+      margin: 0 !important;
+      padding: 0 !important;
+    }
+
     .official-document-container {
       background: transparent !important;
       padding: 0 !important;
+      overflow: visible !important;
     }
 
     .official-doc-page {
       border: none !important;
       box-shadow: none !important;
       margin: 0 !important;
-      padding: 10mm 12mm !important;
-      max-width: 100% !important;
+      padding: 2mm 3mm !important;
+      width: 100% !important;
+      min-width: 0 !important;
+      max-width: none !important;
+      min-height: 0 !important;
+      height: auto !important;
       page-break-after: always !important;
       break-after: page !important;
     }
 
-    .official-doc-page:last-child {
+    .standalone-content > .official-document-container:last-child .official-doc-page:last-child {
       page-break-after: auto !important;
       break-after: auto !important;
     }
 
     .doc-label-cell,
-    .doc-bg-gray {
-      background-color: #d9d9d9 !important;
+    .doc-bg-gray,
+    .doc-score-summary {
       -webkit-print-color-adjust: exact !important;
       print-color-adjust: exact !important;
     }
@@ -476,13 +509,9 @@ function renderSupervisorDocumentHtml(data: any, logoDataUrl: string): string {
     { id: 'unsatisfactory', label: 'Unsatisfactory' },
   ];
 
-  const supervisorRecommendationOptions = [
-    { id: 'confirm_promotion', label: 'Confirm Appointment / Fast-Track Promotion to Unit Lead' },
-    { id: 'retain_on_track', label: 'Continue Programme / On Track for Standard Confirmation' },
-    { id: 'extend_probation', label: 'Extend Probationary Period (requires 90-day PIP)' },
-    { id: 'reassign_unit', label: 'Reassign to Alternative Business Unit or Function' },
-    { id: 'discontinue', label: 'Discontinue from Management Trainee Programme' },
-  ];
+  const resolvedSupervisorScore =
+    data.supervisorScore !== undefined ? data.supervisorScore : computeSupervisorEvalScore(a);
+  const resolvedTraineeScore = data.traineeScore !== undefined ? data.traineeScore : null;
 
   const ratingRows = supervisorRatingQuestions
     .map(
@@ -510,7 +539,7 @@ function renderSupervisorDocumentHtml(data: any, logoDataUrl: string): string {
     })
     .join('');
 
-  const recCheckboxes = supervisorRecommendationOptions
+  const recCheckboxes = SUPERVISOR_RECOMMENDATION_OPTIONS
     .map((opt) => {
       const checked = a.s_recommendation === opt.id;
       return `<div class="doc-checkbox-row">
@@ -631,42 +660,53 @@ function renderSupervisorDocumentHtml(data: any, logoDataUrl: string): string {
         </tbody>
       </table>
 
-      <div class="doc-question-block" style="margin-top: 20px;">
+      <div class="doc-question-block" style="margin-top: 12px;">
         <div class="doc-question-title">1. What are the trainee's three key strengths?</div>
         <div class="doc-lined-subrow"><span class="doc-bold" style="min-width: 20px;">a.</span><div class="doc-line-text">${escapeHtml(a.s_q1a || '—')}</div></div>
         <div class="doc-lined-subrow"><span class="doc-bold" style="min-width: 20px;">b.</span><div class="doc-line-text">${escapeHtml(a.s_q1b || '—')}</div></div>
         <div class="doc-lined-subrow"><span class="doc-bold" style="min-width: 20px;">c.</span><div class="doc-line-text">${escapeHtml(a.s_q1c || '—')}</div></div>
       </div>
 
-      <div class="doc-question-block" style="margin-top: 20px;">
+      <div class="doc-question-block" style="margin-top: 12px;">
         <div class="doc-question-title">2. Specific areas requiring improvement or behavioural development:</div>
         <div class="doc-line-text" style="min-height: 28px; height: auto; padding: 4px 6px; white-space: pre-wrap; line-height: 1.45;">
           ${escapeHtml(a.s_q_dev || '—')}
         </div>
       </div>
 
-      <div class="doc-question-block" style="margin-top: 20px;">
+      <div class="doc-question-block" style="margin-top: 12px;">
         <div class="doc-question-title">3. What specific training, skill-building, or mentoring resources should the Learning & Development team provide over the next quarter to support this trainee?</div>
         <div class="doc-line-text" style="min-height: 28px; height: auto; padding: 4px 6px; white-space: pre-wrap; line-height: 1.45;">
           ${escapeHtml(a.s_q2 || '—')}
         </div>
       </div>
 
-      <div class="doc-question-block" style="margin-top: 20px;">
+      <div class="doc-question-block" style="margin-top: 12px;">
         <div class="doc-question-title">4. Overall, how would you rate the performance of your trainee so far?</div>
         <div class="doc-checkbox-list" style="display: flex; flex-direction: row; flex-wrap: wrap; gap: 8px 16px; margin-top: 6px;">
           ${overallCheckboxes}
         </div>
       </div>
 
-      <div class="doc-question-block" style="margin-top: 18px;">
+      <div class="doc-question-block" style="margin-top: 12px;">
         <div class="doc-question-title">5. Recommendation on Trainee Status:</div>
-        <div class="doc-checkbox-list" style="gap: 4px; margin-top: 6px;">
+        <div class="doc-checkbox-list" style="gap: 3px; margin-top: 5px;">
           ${recCheckboxes}
         </div>
       </div>
 
-      <div class="doc-signature-block" style="margin-top: 22px;">
+      <div class="doc-score-summary">
+        <div class="doc-score-row">
+          <span class="doc-bold">Trainee Score:</span>
+          <span class="doc-bold">${resolvedTraineeScore !== null && resolvedTraineeScore !== undefined ? `${resolvedTraineeScore.toFixed(2)} / 5.0` : '—'}</span>
+        </div>
+        <div class="doc-score-row">
+          <span class="doc-bold">Supervisor Score:</span>
+          <span class="doc-bold">${resolvedSupervisorScore !== null && resolvedSupervisorScore !== undefined ? `${resolvedSupervisorScore.toFixed(2)} / 5.0` : '—'}</span>
+        </div>
+      </div>
+
+      <div class="doc-signature-block" style="margin-top: 16px;">
         <div class="doc-signature-left">
           <span class="doc-bold">Supervisor Signature:</span>
           <div class="doc-signature-line">
@@ -959,7 +999,6 @@ ${STANDALONE_OFFICIAL_CSS}
 
   <div class="standalone-content">
     ${supervisorHtml}
-    ${viewMode === 'both' && supervisorHtml && traineeHtml ? '<div class="doc-page-divider"></div>' : ''}
     ${traineeHtml}
   </div>
 </body>

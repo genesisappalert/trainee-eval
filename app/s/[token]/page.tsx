@@ -2,9 +2,15 @@
 
 import { useEffect, useState, useRef, useCallback } from 'react';
 import { useParams } from 'next/navigation';
-import SignaturePad from 'signature_pad';
 import { OfficialSupervisorDocument } from '@/components/OfficialFormDocument';
+import { SignatureInput } from '@/components/SignatureInput';
 import { ThemeToggle } from '@/components/ThemeToggle';
+import {
+  SUPERVISOR_RECOMMENDATION_OPTIONS,
+  computeTraineeSelfScore,
+  computeSupervisorEvalScore,
+  validateSupervisorStep,
+} from '@/lib/forms/definitions';
 
 interface AppraisalData {
   _id: string;
@@ -58,10 +64,9 @@ export default function SupervisorTokenEvaluationPage() {
   const [submittedSuccess, setSubmittedSuccess] = useState(false);
   const [showTraineePanel, setShowTraineePanel] = useState(true);
   const [currentStep, setCurrentStep] = useState(1);
+  const [stepError, setStepError] = useState<string | null>(null);
   const [layoutMode, setLayoutMode] = useState<'workspace' | 'paper'>('workspace');
 
-  const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const sigPadRef = useRef<SignaturePad | null>(null);
   const autosaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const latestAnswersRef = useRef<Record<string, any>>({});
 
@@ -171,52 +176,38 @@ export default function SupervisorTokenEvaluationPage() {
         scheduleAutosave(updated);
         return updated;
       });
+      setStepError(null);
     },
     [scheduleAutosave]
   );
 
-  useEffect(() => {
-    if (currentStep !== 5 || layoutMode !== 'workspace' || !canvasRef.current) {
-      sigPadRef.current = null;
-      return;
-    }
+  const isReadOnly = appraisal?.status === 'complete' || appraisal?.status === 'printed' || submittedSuccess;
 
-    const canvas = canvasRef.current;
-    const pad = new SignaturePad(canvas, {
-      penColor: '#002147',
-      backgroundColor: 'rgba(255,255,255,0)',
-    });
-    sigPadRef.current = pad;
-
-    const existingSig = latestAnswersRef.current.s_signature_svg;
-    if (existingSig) {
-      try {
-        pad.fromDataURL(existingSig);
-      } catch {
-        // ignore invalid data url
+  const goToStep = useCallback(
+    (targetStep: number) => {
+      if (isReadOnly || targetStep <= currentStep) {
+        setStepError(null);
+        setCurrentStep(targetStep);
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+        return;
       }
-    }
 
-    const handleEndStroke = () => {
-      if (!pad.isEmpty()) {
-        updateAnswer('s_signature_svg', pad.toDataURL());
+      const currentAnswers = latestAnswersRef.current;
+      for (let s = currentStep; s < targetStep; s++) {
+        const err = validateSupervisorStep(s, currentAnswers);
+        if (err) {
+          setCurrentStep(s);
+          setStepError(err);
+          return;
+        }
       }
-    };
-    pad.addEventListener('endStroke', handleEndStroke);
 
-    return () => {
-      pad.removeEventListener('endStroke', handleEndStroke);
-      pad.off();
-      sigPadRef.current = null;
-    };
-  }, [currentStep, layoutMode, updateAnswer]);
-
-  const handleClearSignature = () => {
-    if (sigPadRef.current) {
-      sigPadRef.current.clear();
-    }
-    updateAnswer('s_signature_svg', null);
-  };
+      setStepError(null);
+      setCurrentStep(targetStep);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    },
+    [currentStep, isReadOnly]
+  );
 
   const handleSubmit = async () => {
     if (autosaveTimerRef.current) {
@@ -225,11 +216,7 @@ export default function SupervisorTokenEvaluationPage() {
     }
 
     const currentAnswers = { ...latestAnswersRef.current };
-
-    let sigUrl = currentAnswers.s_signature_svg;
-    if (sigPadRef.current && !sigPadRef.current.isEmpty()) {
-      sigUrl = sigPadRef.current.toDataURL();
-    }
+    const sigUrl = currentAnswers.s_signature_svg || null;
 
     const payload: Record<string, any> = {
       ...currentAnswers,
@@ -243,35 +230,14 @@ export default function SupervisorTokenEvaluationPage() {
       }
     }
 
-    const requiredRatings = ['s_r1', 's_r2', 's_r3', 's_r4', 's_r5', 's_r6', 's_r7'];
-    for (const r of requiredRatings) {
-      if (!payload[r]) {
-        alert('Please rate all 7 performance competencies before submitting.');
+    for (let s = 1; s <= 5; s++) {
+      const err = validateSupervisorStep(s, payload);
+      if (err) {
+        setStepError(err);
         setLayoutMode('workspace');
-        setCurrentStep(1);
+        setCurrentStep(s);
         return;
       }
-    }
-
-    if (!payload.s_overall) {
-      alert('Please select an Overall Performance Rating.');
-      setLayoutMode('workspace');
-      setCurrentStep(4);
-      return;
-    }
-
-    if (!payload.s_recommendation) {
-      alert('Please provide your Official Trainee Recommendation.');
-      setLayoutMode('workspace');
-      setCurrentStep(4);
-      return;
-    }
-
-    if (!payload.s_signature_name || !String(payload.s_signature_name).trim()) {
-      alert('Please enter your full name in the signature declaration.');
-      setLayoutMode('workspace');
-      setCurrentStep(5);
-      return;
     }
 
     if (!confirm('Submit this supervisor evaluation? Once submitted, the trainee appraisal will be marked complete.')) {
@@ -324,8 +290,6 @@ export default function SupervisorTokenEvaluationPage() {
       </div>
     );
   }
-
-  const isReadOnly = appraisal.status === 'complete' || appraisal.status === 'printed' || submittedSuccess;
 
   const ratingCompetencies = [
     {
@@ -517,7 +481,7 @@ export default function SupervisorTokenEvaluationPage() {
       )}
 
       {layoutMode === 'paper' ? (
-        <div style={{ flex: 1, padding: '32px 16px', background: '#525659', overflowY: 'auto' }}>
+        <div className="print-sheet-shell single-official-doc" style={{ flex: 1, padding: '32px 16px', background: '#525659', overflowY: 'auto' }}>
           <div
             className="no-print"
             style={{
@@ -557,6 +521,8 @@ export default function SupervisorTokenEvaluationPage() {
               location: answers.s_location || appraisal.location,
               answers,
               signatureDataUrl: answers.s_signature_svg,
+              traineeScore: computeTraineeSelfScore(traineeAnswers),
+              supervisorScore: computeSupervisorEvalScore(answers),
             }}
             isInteractive={!isReadOnly}
             onAnswerChange={updateAnswer}
@@ -708,7 +674,7 @@ export default function SupervisorTokenEvaluationPage() {
                 ].map((step) => (
                   <button
                     key={step.num}
-                    onClick={() => setCurrentStep(step.num)}
+                    onClick={() => goToStep(step.num)}
                     style={{
                       display: 'flex',
                       alignItems: 'center',
@@ -815,8 +781,14 @@ export default function SupervisorTokenEvaluationPage() {
                       })}
                     </div>
 
-                    <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 28 }}>
-                      <button onClick={() => setCurrentStep(2)} className="gh-btn gh-btn-primary" style={{ padding: '10px 24px', fontSize: 14 }}>
+                    {stepError && currentStep === 1 && (
+                      <div style={{ marginTop: 20, padding: '10px 14px', borderRadius: 8, background: 'var(--danger-dim)', border: '1px solid var(--danger)', color: 'var(--danger)', fontSize: 13, fontWeight: 600 }}>
+                        {stepError}
+                      </div>
+                    )}
+
+                    <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 20 }}>
+                      <button onClick={() => goToStep(2)} className="gh-btn gh-btn-primary" style={{ padding: '10px 24px', fontSize: 14 }}>
                         Next: Key Strengths →
                       </button>
                     </div>
@@ -856,11 +828,17 @@ export default function SupervisorTokenEvaluationPage() {
                       ))}
                     </div>
 
-                    <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: 28 }}>
-                      <button onClick={() => setCurrentStep(1)} className="gh-btn gh-btn-ghost" style={{ padding: '10px 20px', fontSize: 13 }}>
+                    {stepError && currentStep === 2 && (
+                      <div style={{ marginTop: 20, padding: '10px 14px', borderRadius: 8, background: 'var(--danger-dim)', border: '1px solid var(--danger)', color: 'var(--danger)', fontSize: 13, fontWeight: 600 }}>
+                        {stepError}
+                      </div>
+                    )}
+
+                    <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: 20 }}>
+                      <button onClick={() => goToStep(1)} className="gh-btn gh-btn-ghost" style={{ padding: '10px 20px', fontSize: 13 }}>
                         ← Back to Ratings
                       </button>
-                      <button onClick={() => setCurrentStep(3)} className="gh-btn gh-btn-primary" style={{ padding: '10px 24px', fontSize: 14 }}>
+                      <button onClick={() => goToStep(3)} className="gh-btn gh-btn-primary" style={{ padding: '10px 24px', fontSize: 14 }}>
                         Next: Improvements →
                       </button>
                     </div>
@@ -909,11 +887,17 @@ export default function SupervisorTokenEvaluationPage() {
                       </div>
                     </div>
 
-                    <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: 28 }}>
-                      <button onClick={() => setCurrentStep(2)} className="gh-btn gh-btn-ghost" style={{ padding: '10px 20px', fontSize: 13 }}>
+                    {stepError && currentStep === 3 && (
+                      <div style={{ marginTop: 20, padding: '10px 14px', borderRadius: 8, background: 'var(--danger-dim)', border: '1px solid var(--danger)', color: 'var(--danger)', fontSize: 13, fontWeight: 600 }}>
+                        {stepError}
+                      </div>
+                    )}
+
+                    <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: 20 }}>
+                      <button onClick={() => goToStep(2)} className="gh-btn gh-btn-ghost" style={{ padding: '10px 20px', fontSize: 13 }}>
                         ← Back
                       </button>
-                      <button onClick={() => setCurrentStep(4)} className="gh-btn gh-btn-primary" style={{ padding: '10px 24px', fontSize: 14 }}>
+                      <button onClick={() => goToStep(4)} className="gh-btn gh-btn-primary" style={{ padding: '10px 24px', fontSize: 14 }}>
                         Next: Overall Evaluation →
                       </button>
                     </div>
@@ -979,23 +963,17 @@ export default function SupervisorTokenEvaluationPage() {
                         Recommendation on Trainee Status: *
                       </label>
                       <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                        {[
-                          { val: 'confirm_promotion', label: 'Confirm Appointment / Fast-Track Promotion to Unit Lead' },
-                          { val: 'retain_on_track', label: 'Continue Programme / On Track for Standard Confirmation' },
-                          { val: 'extend_probation', label: 'Extend Probationary Period (requires 90-day PIP)' },
-                          { val: 'reassign_unit', label: 'Reassign to Alternative Business Unit or Function' },
-                          { val: 'discontinue', label: 'Discontinue from Management Trainee Programme' },
-                        ].map((rec) => (
+                        {SUPERVISOR_RECOMMENDATION_OPTIONS.map((rec) => (
                           <label
-                            key={rec.val}
+                            key={rec.id}
                             style={{
                               display: 'flex',
                               alignItems: 'center',
                               gap: 10,
                               padding: '10px 14px',
                               borderRadius: 8,
-                              border: answers.s_recommendation === rec.val ? '2px solid var(--accent)' : '1px solid var(--border)',
-                              background: answers.s_recommendation === rec.val ? 'var(--accent-dim)' : 'var(--bg)',
+                              border: answers.s_recommendation === rec.id ? '2px solid var(--accent)' : '1px solid var(--border)',
+                              background: answers.s_recommendation === rec.id ? 'var(--accent-dim)' : 'var(--bg)',
                               cursor: isReadOnly ? 'default' : 'pointer',
                               fontSize: 13,
                               color: 'var(--text)',
@@ -1005,8 +983,8 @@ export default function SupervisorTokenEvaluationPage() {
                               type="radio"
                               name="s_recommendation"
                               disabled={isReadOnly}
-                              checked={answers.s_recommendation === rec.val}
-                              onChange={() => updateAnswer('s_recommendation', rec.val)}
+                              checked={answers.s_recommendation === rec.id}
+                              onChange={() => updateAnswer('s_recommendation', rec.id)}
                             />
                             {rec.label}
                           </label>
@@ -1014,11 +992,17 @@ export default function SupervisorTokenEvaluationPage() {
                       </div>
                     </div>
 
-                    <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: 28 }}>
-                      <button onClick={() => setCurrentStep(3)} className="gh-btn gh-btn-ghost" style={{ padding: '10px 20px', fontSize: 13 }}>
+                    {stepError && currentStep === 4 && (
+                      <div style={{ marginTop: 20, padding: '10px 14px', borderRadius: 8, background: 'var(--danger-dim)', border: '1px solid var(--danger)', color: 'var(--danger)', fontSize: 13, fontWeight: 600 }}>
+                        {stepError}
+                      </div>
+                    )}
+
+                    <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: 20 }}>
+                      <button onClick={() => goToStep(3)} className="gh-btn gh-btn-ghost" style={{ padding: '10px 20px', fontSize: 13 }}>
                         ← Back
                       </button>
-                      <button onClick={() => setCurrentStep(5)} className="gh-btn gh-btn-primary" style={{ padding: '10px 24px', fontSize: 14 }}>
+                      <button onClick={() => goToStep(5)} className="gh-btn gh-btn-primary" style={{ padding: '10px 24px', fontSize: 14 }}>
                         Next: Sign &amp; Submit →
                       </button>
                     </div>
@@ -1065,35 +1049,13 @@ export default function SupervisorTokenEvaluationPage() {
                     </div>
 
                     <div style={{ marginBottom: 24 }}>
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
-                        <label style={{ fontSize: 13, fontWeight: 700, color: 'var(--text-muted)' }}>
-                          Draw Digital Signature (Mouse or Touchscreen):
-                        </label>
-                        {!isReadOnly && (
-                          <button
-                            type="button"
-                            onClick={handleClearSignature}
-                            style={{ fontSize: 11, color: 'var(--danger)', background: 'none', border: 'none', cursor: 'pointer', fontWeight: 600 }}
-                          >
-                            Clear Canvas
-                          </button>
-                        )}
-                      </div>
-
-                      <div style={{
-                        border: '2px dashed #cbd5e1',
-                        borderRadius: 8,
-                        background: '#ffffff',
-                        height: 120,
-                        position: 'relative',
-                      }}>
-                        <canvas
-                          ref={canvasRef}
-                          width={600}
-                          height={120}
-                          style={{ width: '100%', height: '100%', cursor: isReadOnly ? 'default' : 'crosshair' }}
-                        />
-                      </div>
+                      <SignatureInput
+                        label="Digital Signature (Draw or Type Your Name):"
+                        value={answers.s_signature_svg || null}
+                        onChange={(val) => updateAnswer('s_signature_svg', val || null)}
+                        suggestedName={answers.s_signature_name || ''}
+                        readOnly={isReadOnly}
+                      />
                     </div>
 
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 32, borderTop: '1px solid var(--border)', paddingTop: 24 }}>
