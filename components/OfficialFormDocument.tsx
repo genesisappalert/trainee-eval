@@ -153,8 +153,8 @@ export function OfficialSupervisorDocument({
 
   return (
     <div className="official-document-container">
-      {/* ── PAGE 1 OF 2 ───────────────────────────────────────── */}
-      <div className="official-doc-page page-1">
+      {/* ── CONTINUOUS SUPERVISOR SHEET ──────────────────────── */}
+      <div className="official-doc-page">
         {/* Header Table */}
         <table className="doc-header-table">
           <tbody>
@@ -171,7 +171,7 @@ export function OfficialSupervisorDocument({
                   <div>Date</div>
                   <div>({formattedDate})</div>
                 </div>
-                <div className="doc-meta-bottom">Page: 1 / 2</div>
+                <div className="doc-meta-bottom">Official Record</div>
               </td>
             </tr>
           </tbody>
@@ -342,35 +342,8 @@ export function OfficialSupervisorDocument({
           </tbody>
         </table>
 
-        <div className="doc-page-footer-num">1</div>
-      </div>
-
-      {/* ── PAGE 2 OF 2 ───────────────────────────────────────── */}
-      <div className="official-doc-page page-2">
-        {/* Header Table */}
-        <table className="doc-header-table">
-          <tbody>
-            <tr>
-              <td className="doc-logo-cell">
-                <GenesisLogo size={42} />
-              </td>
-              <td className="doc-title-cell">
-                <div className="doc-header-title">MANAGEMENT TRAINEE PROGRAMME(MTP)</div>
-                <div className="doc-header-subtitle">PERIODIC PERFORMANCE ASSESMENT-SUPERVISOR</div>
-              </td>
-              <td className="doc-meta-cell">
-                <div className="doc-meta-top">
-                  <div>Date</div>
-                  <div>({formattedDate})</div>
-                </div>
-                <div className="doc-meta-bottom">Page: 2 / 2</div>
-              </td>
-            </tr>
-          </tbody>
-        </table>
-
-        {/* Question 1: Key Strengths */}
-        <div className="doc-question-block" style={{ marginTop: 12 }}>
+        {/* Question 1: Key Strengths (flows seamlessly below Assessment Area) */}
+        <div className="doc-question-block" style={{ marginTop: 14 }}>
           <div className="doc-question-title">1. What are the trainee&apos;s three key strengths?</div>
           <div className="doc-lined-subrow">
             <span className="doc-bold" style={{ minWidth: 20 }}>a.</span>
@@ -552,7 +525,7 @@ export function OfficialSupervisorDocument({
           </div>
         </div>
 
-        <div className="doc-page-footer-num">2</div>
+        <div className="doc-page-footer-num">Supervisor Evaluation</div>
       </div>
     </div>
   );
@@ -628,8 +601,8 @@ export function OfficialTraineeDocument({
 
   return (
     <div className="official-document-container">
-      {/* ── PAGE 1 OF 3 ───────────────────────────────────────── */}
-      <div className="official-doc-page page-1">
+      {/* ── CONTINUOUS TRAINEE SHEET ─────────────────────────── */}
+      <div className="official-doc-page">
         {/* Header Table */}
         <table className="doc-header-table">
           <tbody>
@@ -646,7 +619,7 @@ export function OfficialTraineeDocument({
                   <div>Date</div>
                   <div>({formattedDate})</div>
                 </div>
-                <div className="doc-meta-bottom">Page: 1 / 2</div>
+                <div className="doc-meta-bottom">Official Record</div>
               </td>
             </tr>
           </tbody>
@@ -804,39 +777,11 @@ export function OfficialTraineeDocument({
           </tbody>
         </table>
 
-        <div style={{ marginTop: 12, fontSize: 11.5, fontStyle: 'italic' }}>
-          1. Highlight 2–3 specific tasks, projects, or operational duties you have led or completed in the past 90 days that delivered measurable value to your unit.
-        </div>
-
-        <div className="doc-page-footer-num">1</div>
-      </div>
-
-      {/* ── PAGE 2 OF 3 ───────────────────────────────────────── */}
-      <div className="official-doc-page page-2">
-        {/* Header Table */}
-        <table className="doc-header-table">
-          <tbody>
-            <tr>
-              <td className="doc-logo-cell">
-                <GenesisLogo size={42} />
-              </td>
-              <td className="doc-title-cell">
-                <div className="doc-header-title">MANAGEMENT TRAINEE PROGRAMME(MTP)</div>
-                <div className="doc-header-subtitle">PERIODIC PERFORMANCE ASSESMENT-TRAINEE</div>
-              </td>
-              <td className="doc-meta-cell">
-                <div className="doc-meta-top">
-                  <div>Date</div>
-                  <div>({formattedDate})</div>
-                </div>
-                <div className="doc-meta-bottom">Page: 2 / 2</div>
-              </td>
-            </tr>
-          </tbody>
-        </table>
-
-        {/* Question 1 subrows (a, b, c) */}
+        {/* Question 1 prompt + subrows (a, b, c) together on the same sheet */}
         <div className="doc-question-block" style={{ marginTop: 14 }}>
+          <div className="doc-question-title">
+            1. Highlight 2–3 specific tasks, projects, or operational duties you have led or completed in the past 90 days that delivered measurable value to your unit.
+          </div>
           <div className="doc-lined-subrow">
             <span className="doc-bold" style={{ minWidth: 20 }}>a.</span>
             {isInteractive ? (
@@ -990,7 +935,7 @@ export function OfficialTraineeDocument({
           </div>
         </div>
 
-        <div className="doc-page-footer-num">2</div>
+        <div className="doc-page-footer-num">Trainee Self-Assessment</div>
       </div>
     </div>
   );

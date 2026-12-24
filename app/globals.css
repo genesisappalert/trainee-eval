@@ -1950,9 +1950,9 @@ a:hover {
   width: 210mm;
   min-width: 210mm;
   max-width: 210mm;
-  min-height: 297mm;
+  min-height: 0;
   background: #ffffff;
-  padding: 24px 32px;
+  padding: 20px 28px;
   margin: 0 auto 28px auto;
   box-shadow: 0 4px 24px rgba(0, 0, 0, 0.12);
   border: 1px solid #cbd5e1;

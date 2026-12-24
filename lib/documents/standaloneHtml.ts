@@ -140,9 +140,9 @@ export const STANDALONE_OFFICIAL_CSS = `
     width: 210mm;
     min-width: 210mm;
     max-width: 210mm;
-    min-height: 297mm;
+    min-height: 0;
     background: #ffffff;
-    padding: 24px 32px;
+    padding: 20px 28px;
     margin: 0 auto 28px auto;
     box-shadow: 0 4px 24px rgba(0, 0, 0, 0.12);
     border: 1px solid #cbd5e1;
@@ -569,7 +569,7 @@ function renderSupervisorDocumentHtml(data: any, logoDataUrl: string): string {
                 <div>Date</div>
                 <div>(${formattedDate})</div>
               </div>
-              <div class="doc-meta-bottom">Page: 1 / 2</div>
+              <div class="doc-meta-bottom">Official Record</div>
             </td>
           </tr>
         </tbody>
@@ -634,33 +634,7 @@ function renderSupervisorDocumentHtml(data: any, logoDataUrl: string): string {
         </tbody>
       </table>
 
-      <div class="doc-page-footer-num">1</div>
-    </div>
-
-    <!-- PAGE 2 OF 2 -->
-    <div class="official-doc-page page-2">
-      <table class="doc-header-table">
-        <tbody>
-          <tr>
-            <td class="doc-logo-cell">
-              <img src="${logoDataUrl}" alt="Genesis Logo" width="42" height="42" style="display:block;margin:0 auto;object-fit:contain;" />
-            </td>
-            <td class="doc-title-cell">
-              <div class="doc-header-title">MANAGEMENT TRAINEE PROGRAMME(MTP)</div>
-              <div class="doc-header-subtitle">PERIODIC PERFORMANCE ASSESMENT-SUPERVISOR</div>
-            </td>
-            <td class="doc-meta-cell">
-              <div class="doc-meta-top">
-                <div>Date</div>
-                <div>(${formattedDate})</div>
-              </div>
-              <div class="doc-meta-bottom">Page: 2 / 2</div>
-            </td>
-          </tr>
-        </tbody>
-      </table>
-
-      <div class="doc-question-block" style="margin-top: 12px;">
+      <div class="doc-question-block" style="margin-top: 14px;">
         <div class="doc-question-title">1. What are the trainee's three key strengths?</div>
         <div class="doc-lined-subrow"><span class="doc-bold" style="min-width: 20px;">a.</span><div class="doc-line-text">${escapeHtml(a.s_q1a || '—')}</div></div>
         <div class="doc-lined-subrow"><span class="doc-bold" style="min-width: 20px;">b.</span><div class="doc-line-text">${escapeHtml(a.s_q1b || '—')}</div></div>
@@ -720,7 +694,7 @@ function renderSupervisorDocumentHtml(data: any, logoDataUrl: string): string {
         </div>
       </div>
 
-      <div class="doc-page-footer-num">2</div>
+      <div class="doc-page-footer-num">Supervisor Evaluation</div>
     </div>
   </div>`;
 }
@@ -791,7 +765,7 @@ function renderTraineeDocumentHtml(data: any, logoDataUrl: string): string {
                 <div>Date</div>
                 <div>(${formattedDate})</div>
               </div>
-              <div class="doc-meta-bottom">Page: 1 / 2</div>
+              <div class="doc-meta-bottom">Official Record</div>
             </td>
           </tr>
         </tbody>
@@ -851,64 +825,35 @@ function renderTraineeDocumentHtml(data: any, logoDataUrl: string): string {
         </tbody>
       </table>
 
-      <div style="margin-top: 12px; font-size: 11.5px; font-style: italic;">
-        1. Highlight 2–3 specific tasks, projects, or operational duties you have led or completed in the past 90 days that delivered measurable value to your unit.
-      </div>
-
-      <div class="doc-page-footer-num">1</div>
-    </div>
-
-    <!-- PAGE 2 OF 2 -->
-    <div class="official-doc-page page-2">
-      <table class="doc-header-table">
-        <tbody>
-          <tr>
-            <td class="doc-logo-cell">
-              <img src="${logoDataUrl}" alt="Genesis Logo" width="42" height="42" style="display:block;margin:0 auto;object-fit:contain;" />
-            </td>
-            <td class="doc-title-cell">
-              <div class="doc-header-title">MANAGEMENT TRAINEE PROGRAMME(MTP)</div>
-              <div class="doc-header-subtitle">PERIODIC PERFORMANCE ASSESMENT-TRAINEE</div>
-            </td>
-            <td class="doc-meta-cell">
-              <div class="doc-meta-top">
-                <div>Date</div>
-                <div>(${formattedDate})</div>
-              </div>
-              <div class="doc-meta-bottom">Page: 2 / 2</div>
-            </td>
-          </tr>
-        </tbody>
-      </table>
-
-      <div class="doc-question-block" style="margin-top: 20px;">
+      <div class="doc-question-block" style="margin-top: 14px;">
+        <div class="doc-question-title">1. Highlight 2–3 specific tasks, projects, or operational duties you have led or completed in the past 90 days that delivered measurable value to your unit.</div>
         <div class="doc-lined-subrow"><span class="doc-bold" style="min-width: 20px;">a.</span><div class="doc-line-text">${escapeHtml(a.t_q1a || '')}</div></div>
         <div class="doc-lined-subrow"><span class="doc-bold" style="min-width: 20px;">b.</span><div class="doc-line-text">${escapeHtml(a.t_q1b || '')}</div></div>
         <div class="doc-lined-subrow"><span class="doc-bold" style="min-width: 20px;">c.</span><div class="doc-line-text">${escapeHtml(a.t_q1c || '')}</div></div>
       </div>
 
-      <div class="doc-question-block" style="margin-top: 20px;">
+      <div class="doc-question-block" style="margin-top: 14px;">
         <div class="doc-question-title">2. Have you identified or implemented any workflow changes, cost-saving initiatives, or operational improvements since joining your department?</div>
         <div class="doc-line-text" style="min-height: 28px; height: auto; padding: 4px 6px; white-space: pre-wrap; line-height: 1.45;">
           ${escapeHtml(a.t_q2 || '—')}
         </div>
       </div>
 
-      <div class="doc-question-block" style="margin-top: 20px;">
+      <div class="doc-question-block" style="margin-top: 14px;">
         <div class="doc-question-title">3. What can your supervisor or business unit do differently to improve your learning experience?</div>
         <div class="doc-line-text" style="min-height: 28px; height: auto; padding: 4px 6px; white-space: pre-wrap; line-height: 1.45;">
           ${escapeHtml(a.t_q3 || '—')}
         </div>
       </div>
 
-      <div class="doc-question-block" style="margin-top: 20px;">
+      <div class="doc-question-block" style="margin-top: 14px;">
         <div class="doc-question-title">4. What additional resources, cross-functional exposure, or leadership opportunities would help accelerate your readiness for managerial roles in the next 6–12 months?</div>
         <div class="doc-line-text" style="min-height: 28px; height: auto; padding: 4px 6px; white-space: pre-wrap; line-height: 1.45;">
           ${escapeHtml(a.t_q4 || '—')}
         </div>
       </div>
 
-      <div class="doc-question-block" style="margin-top: 20px;">
+      <div class="doc-question-block" style="margin-top: 14px;">
         <div class="doc-question-title">5. Overall, how would you rate your MTP experience so far?</div>
         <div class="doc-checkbox-list" style="display: flex; flex-direction: row; flex-wrap: wrap; gap: 8px 16px; margin-top: 6px;">
           ${overallCheckboxes}
@@ -928,7 +873,7 @@ function renderTraineeDocumentHtml(data: any, logoDataUrl: string): string {
         </div>
       </div>
 
-      <div class="doc-page-footer-num">2</div>
+      <div class="doc-page-footer-num">Trainee Self-Assessment</div>
     </div>
   </div>`;
 }
