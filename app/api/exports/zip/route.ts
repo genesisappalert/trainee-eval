@@ -3,10 +3,14 @@ import mongoose from 'mongoose';
 import JSZip from 'jszip';
 import { auth } from '@/lib/auth';
 import connectDB from '@/lib/db';
-import { Appraisal, Cycle, AuditLog, SupervisorSheet } from '@/lib/models';
-import { renderAppraisalStandaloneHtml } from '@/lib/documents/standaloneHtml';
-import { computeTraineeSelfScore, computeSupervisorEvalScore } from '@/lib/forms/definitions';
+import { Appraisal, AuditLog, SupervisorSheet } from '@/lib/models';
+import {
+  buildPdfInputFromAppraisal,
+  renderAppraisalPdfBuffer,
+} from '@/lib/documents/pdfGenerator';
 import { hasHrViewerAccess, resolveCallerAuth } from '@/lib/security';
+
+export const runtime = 'nodejs';
 
 export async function GET(request: NextRequest) {
   try {
@@ -26,10 +30,12 @@ export async function GET(request: NextRequest) {
     const cycleId = searchParams.get('cycleId');
     const idsParam = searchParams.get('ids');
     const statusParam = searchParams.get('status') || 'complete';
-    const viewMode = (searchParams.get('viewMode') as any) || 'both';
+    const viewParam = searchParams.get('viewMode');
+    const viewMode: 'both' | 'supervisor' | 'trainee' =
+      viewParam === 'supervisor' || viewParam === 'trainee' ? viewParam : 'both';
     const isHrCopy = searchParams.get('isHrCopy') !== 'false';
 
-    const filter: Record<string, any> = { voidedAt: null };
+    const filter: Record<string, unknown> = { voidedAt: null };
 
     if (idsParam) {
       const idList = idsParam
@@ -87,10 +93,9 @@ export async function GET(request: NextRequest) {
       '-------------------------------------------------------------------------',
     ];
 
-    const CONFIDENTIAL_TRAINEE_KEYS = new Set(['t_r4', 't_c4', 't_r4_comment', 't_q3']);
     const appraisalIds = appraisals.map((a) => a._id);
     const allSupSheets = await SupervisorSheet.find({ appraisalId: { $in: appraisalIds } }).sort({ updatedAt: 1 });
-    const supSheetsByAppraisal = new Map<string, any[]>();
+    const supSheetsByAppraisal = new Map<string, Array<{ answers?: Record<string, unknown> }>>();
     for (const s of allSupSheets) {
       const key = s.appraisalId.toString();
       if (!supSheetsByAppraisal.has(key)) supSheetsByAppraisal.set(key, []);
@@ -98,124 +103,24 @@ export async function GET(request: NextRequest) {
     }
 
     for (let i = 0; i < appraisals.length; i++) {
-      const a: any = appraisals[i];
-      const cycle = a.cycleId as any;
-      const traineeSheet = a.traineeSheetId as any;
-      const supSheet = a.supervisorSheetId as any;
-      const supervisor = a.supervisorId as any;
+      const a = appraisals[i];
+      const supervisor = a.supervisorId as { name?: string } | null;
+      const pdfInput = buildPdfInputFromAppraisal(
+        a,
+        supSheetsByAppraisal.get(a._id.toString()) || [],
+        { isHrCopy }
+      );
 
-      const rawTraineeAnswers: Record<string, any> = { ...(traineeSheet?.answers || {}) };
-      for (let idx = 1; idx <= 5; idx++) {
-        const cVal = rawTraineeAnswers[`t_c${idx}`] ?? rawTraineeAnswers[`t_r${idx}_comment`];
-        if (cVal !== undefined) {
-          rawTraineeAnswers[`t_c${idx}`] = cVal;
-          rawTraineeAnswers[`t_r${idx}_comment`] = cVal;
-        }
-      }
+      const pdfBuffer = await renderAppraisalPdfBuffer([pdfInput], viewMode);
 
-      const sanitizedTraineeAnswers: Record<string, any> = {};
-      for (const [key, value] of Object.entries(rawTraineeAnswers)) {
-        if (CONFIDENTIAL_TRAINEE_KEYS.has(key)) continue;
-        sanitizedTraineeAnswers[key] = value;
-      }
-
-      const activeTraineeAnswers = isHrCopy && rawTraineeAnswers ? rawTraineeAnswers : sanitizedTraineeAnswers;
-      const supervisorAnswers: Record<string, any> = {};
-      const sheetsForApp = supSheetsByAppraisal.get(a._id.toString()) || [];
-      for (const s of sheetsForApp) {
-        if (s.answers && typeof s.answers === 'object') {
-          for (const [k, v] of Object.entries(s.answers)) {
-            if (v !== undefined && v !== null && v !== '') {
-              supervisorAnswers[k] = v;
-            } else if (!(k in supervisorAnswers)) {
-              supervisorAnswers[k] = v;
-            }
-          }
-        }
-      }
-      if (supSheet?.answers) {
-        for (const [k, v] of Object.entries(supSheet.answers)) {
-          if (v !== undefined && v !== null && v !== '') {
-            supervisorAnswers[k] = v;
-          }
-        }
-      }
-      for (let idx = 1; idx <= 7; idx++) {
-        const cVal = supervisorAnswers[`s_c${idx}`] ?? supervisorAnswers[`s_r${idx}_comment`];
-        if (cVal !== undefined) {
-          supervisorAnswers[`s_c${idx}`] = cVal;
-          supervisorAnswers[`s_r${idx}_comment`] = cVal;
-        }
-      }
-
-      const traineeSignatureSvg =
-        traineeSheet?.signatureSvg ||
-        traineeSheet?.signatureKey ||
-        rawTraineeAnswers?.t_signature ||
-        null;
-
-      const supervisorSignatureSvg =
-        supSheet?.signatureKey ||
-        supSheet?.signatureSvg ||
-        supervisorAnswers?.s_signature_svg ||
-        supervisorAnswers?.s_signature ||
-        supervisor?.savedSignatureKey ||
-        null;
-
-      const traineeDocData = {
-        traineeName: a.traineeName,
-        supervisorName: supervisorAnswers?.s_signature_name || activeTraineeAnswers?.t_supervisor_other || supervisor?.name || '—',
-        staffId: a.traineeStaffId,
-        appraisalDate: a.traineeSubmittedAt || a.createdAt,
-        department: a.department,
-        location: a.location,
-        answers: activeTraineeAnswers || {},
-        signatureDataUrl: traineeSignatureSvg || activeTraineeAnswers?.t_signature,
-      };
-
-      const supervisorDocData = {
-        supervisorName: supervisorAnswers?.s_signature_name || supervisor?.name || '—',
-        traineeName: a.traineeName,
-        staffId: supervisorAnswers?.s_staff_id || a.traineeStaffId || supervisor?.staffId || '—',
-        appraisalDate: a.supervisorSubmittedAt || supervisorAnswers?.s_signature_date,
-        department: supervisorAnswers?.s_department || a.department,
-        location: supervisorAnswers?.s_location || a.location,
-        answers: supervisorAnswers || {},
-        signatureDataUrl: supervisorSignatureSvg || supervisorAnswers?.s_signature_svg || supervisorAnswers?.s_signature,
-        traineeScore: computeTraineeSelfScore(activeTraineeAnswers),
-        supervisorScore: computeSupervisorEvalScore(supervisorAnswers),
-      };
-
-      const appraisalMeta = {
-        _id: a._id.toString(),
-        traineeName: a.traineeName,
-        traineeStaffId: a.traineeStaffId,
-        traineeEmail: a.traineeEmail,
-        department: a.department,
-        location: a.location,
-        cycleName: cycle?.name,
-        cohort: cycle?.cohort,
-        createdAt: a.createdAt,
-        traineeSubmittedAt: a.traineeSubmittedAt,
-        supervisorSubmittedAt: a.supervisorSubmittedAt,
-      };
-
-      const html = renderAppraisalStandaloneHtml({
-        appraisal: appraisalMeta,
-        supervisorDocData,
-        traineeDocData,
-        viewMode,
-      });
-
-      // Format clean filename: e.g. "John Doe (STF-001) - Performance Appraisal.html"
       const cleanTraineeName = a.traineeName.replace(/[/\\?%*:|"<>]/g, '_').trim();
       const cleanStaffId = a.traineeStaffId.replace(/[/\\?%*:|"<>]/g, '_').trim();
-      const docFilename = `${cleanTraineeName} (${cleanStaffId}) - Performance Appraisal.html`;
+      const docFilename = `${cleanTraineeName} (${cleanStaffId}) - Performance Appraisal.pdf`;
 
-      zip.file(docFilename, html);
+      zip.file(docFilename, pdfBuffer);
 
       summaryLines.push(
-        `${String(i + 1).padStart(2, ' ')}. ${a.traineeName} | Staff ID: ${a.traineeStaffId} | Dept: ${a.department || '—'} | Supervisor: ${supervisor?.name || 'Unassigned'} | File: ${docFilename}`
+        `${String(i + 1).padStart(2, ' ')}. ${a.traineeName} | Staff ID: ${a.traineeStaffId} | Dept: ${a.department || '—'} | Supervisor: ${supervisor?.name || String(pdfInput.supervisorAnswers?.s_signature_name || 'Unassigned')} | File: ${docFilename}`
       );
     }
 
@@ -228,7 +133,6 @@ export async function GET(request: NextRequest) {
       compressionOptions: { level: 6 },
     });
 
-    // Audit log
     try {
       await AuditLog.create({
         actorId: caller.userId,
@@ -243,13 +147,14 @@ export async function GET(request: NextRequest) {
           fileCount: appraisals.length,
           viewMode,
           isHrCopy,
+          format: 'pdf',
         },
       });
     } catch (e) {
       console.warn('Audit logging error during zip export:', e);
     }
 
-    const firstCycle = appraisals[0]?.cycleId as any;
+    const firstCycle = appraisals[0]?.cycleId as { cohort?: string } | null;
     const cohortLabel = firstCycle?.cohort ? `_${firstCycle.cohort}` : '';
     const archiveFilename = `Genesis_Appraisals${cohortLabel}.zip`.replace(/\s+/g, '_');
 
@@ -261,8 +166,9 @@ export async function GET(request: NextRequest) {
         'Cache-Control': 'no-store',
       },
     });
-  } catch (error: any) {
+  } catch (error: unknown) {
+    const msg = error instanceof Error ? error.message : 'Internal server error';
     console.error('Error exporting appraisals zip:', error);
-    return NextResponse.json({ error: error.message || 'Internal server error' }, { status: 500 });
+    return NextResponse.json({ error: msg }, { status: 500 });
   }
 }

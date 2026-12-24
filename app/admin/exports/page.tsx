@@ -141,7 +141,15 @@ export default function AdminExportsPage() {
                 boxShadow: '0 2px 8px rgba(22, 163, 74, 0.3)',
               }}
             >
-              📦 Download Cohort ZIP (.zip)
+              📦 Download Cohort PDFs (.zip)
+            </a>
+
+            <a
+              href={`/api/exports/pdf?cycleId=${selectedCycleId}&status=complete&download=1`}
+              className="gh-btn gh-btn-secondary"
+              style={{ textDecoration: 'none', padding: '11px 20px', fontSize: 13 }}
+            >
+              📄 Download Merged Cohort PDF
             </a>
 
             <a

@@ -80,35 +80,40 @@ function BulkPrintContent() {
     }
   }, [displayMode, currentItem, data]);
 
-  const handlePrint = () => {
-    window.print();
+  const buildPdfUrl = (options: { singleAppraisalId?: string; download?: boolean }) => {
+    const params = new URLSearchParams();
+    if (options.singleAppraisalId) {
+      params.set('appraisalId', options.singleAppraisalId);
+    } else {
+      if (cycleId) params.set('cycleId', cycleId);
+      if (ids) params.set('ids', ids);
+      if (status) params.set('status', status);
+    }
+    params.set('viewMode', activeFormView);
+    params.set('isHrCopy', isHrCopy ? 'true' : 'false');
+    if (options.download) params.set('download', '1');
+    return `/api/exports/pdf?${params.toString()}`;
   };
 
-  // Direct single trainee PDF download using html2pdf.js
-  const handleDownloadSinglePdf = async () => {
-    if (!currentItem || !singleDocRef.current) return;
-    try {
-      setIsDownloadingPdf(true);
-      const html2pdf = (await import('html2pdf.js')).default;
-      const cleanName = currentItem.appraisal.traineeName.replace(/[/\\?%*:|"<>]/g, '_').trim();
-      const cleanStaffId = currentItem.appraisal.traineeStaffId.replace(/[/\\?%*:|"<>]/g, '_').trim();
-      const filename = `${cleanName} (${cleanStaffId}) - Performance Appraisal.pdf`;
+  const handlePrint = () => {
+    const targetUrl =
+      displayMode === 'split' && currentItem
+        ? buildPdfUrl({ singleAppraisalId: currentItem.appraisal._id })
+        : buildPdfUrl({});
+    window.open(targetUrl, '_blank', 'noopener,noreferrer');
+  };
 
-      const opt = {
-        margin: [8, 10, 8, 10],
-        filename,
-        image: { type: 'jpeg', quality: 0.98 },
-        html2canvas: { scale: 2, useCORS: true, logging: false },
-        jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' },
-      };
-
-      await (html2pdf as any)().set(opt).from(singleDocRef.current).save();
-    } catch (e: any) {
-      alert(`Could not generate PDF: ${e.message}. Using browser print dialog instead.`);
-      window.print();
-    } finally {
+  // Direct single trainee vector PDF download from server engine
+  const handleDownloadSinglePdf = () => {
+    if (!currentItem) return;
+    setIsDownloadingPdf(true);
+    window.location.href = buildPdfUrl({
+      singleAppraisalId: currentItem.appraisal._id,
+      download: true,
+    });
+    setTimeout(() => {
       setIsDownloadingPdf(false);
-    }
+    }, 1500);
   };
 
   // Direct ZIP download of all trainee files named individually
@@ -512,11 +517,32 @@ function BulkPrintContent() {
               }}
             >
               <span>🖨️</span>
-              <span>Print This Trainee</span>
+              <span>Open / Print PDF</span>
             </button>
           </div>
         ) : (
-          <div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <button
+              onClick={() => {
+                window.location.href = buildPdfUrl({ download: true });
+              }}
+              style={{
+                background: '#002147',
+                color: '#ffffff',
+                border: 'none',
+                padding: '6px 14px',
+                borderRadius: 6,
+                fontSize: 12,
+                fontWeight: 700,
+                cursor: 'pointer',
+                display: 'flex',
+                alignItems: 'center',
+                gap: 6,
+              }}
+            >
+              <span>⬇</span>
+              <span>Download Merged PDF</span>
+            </button>
             <button
               onClick={handlePrint}
               style={{
@@ -534,7 +560,7 @@ function BulkPrintContent() {
               }}
             >
               <span>🖨️</span>
-              <span>Print All ({items.length}) in One Bundle</span>
+              <span>Open / Print Bundle ({items.length})</span>
             </button>
           </div>
         )}

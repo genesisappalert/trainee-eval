@@ -65,8 +65,14 @@ export default function PrintableAppraisalPage() {
   } = data;
   const activeTraineeAnswers = isHrCopy && rawTraineeAnswers ? rawTraineeAnswers : traineeAnswers;
 
-  const handlePrint = () => {
-    window.print();
+  const pdfQuery = `appraisalId=${encodeURIComponent(appraisalId)}&viewMode=${activeView}&isHrCopy=${isHrCopy ? 'true' : 'false'}`;
+
+  const handleOpenVectorPdf = () => {
+    window.open(`/api/exports/pdf?${pdfQuery}`, '_blank', 'noopener,noreferrer');
+  };
+
+  const handleDownloadVectorPdf = () => {
+    window.location.href = `/api/exports/pdf?${pdfQuery}&download=1`;
   };
 
   const traineeDocData = {
@@ -197,7 +203,26 @@ export default function PrintableAppraisalPage() {
           </label>
 
           <button
-            onClick={handlePrint}
+            onClick={handleDownloadVectorPdf}
+            style={{
+              background: '#002147',
+              color: '#ffffff',
+              border: 'none',
+              padding: '8px 14px',
+              borderRadius: 6,
+              fontSize: 12.5,
+              fontWeight: 700,
+              cursor: 'pointer',
+              display: 'flex',
+              alignItems: 'center',
+              gap: 6,
+            }}
+          >
+            ⬇ Download PDF
+          </button>
+
+          <button
+            onClick={handleOpenVectorPdf}
             style={{
               background: '#c8102e',
               color: '#ffffff',
@@ -213,7 +238,7 @@ export default function PrintableAppraisalPage() {
               boxShadow: '0 2px 8px rgba(200, 16, 46, 0.3)',
             }}
           >
-            🖨️ Print / Save as PDF
+            🖨️ Print / Open PDF
           </button>
         </div>
       </div>
