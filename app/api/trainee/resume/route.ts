@@ -28,8 +28,11 @@ export async function POST(request: NextRequest) {
     }
 
     const appraisal = await Appraisal.findById(sheet.appraisalId);
+    if (!appraisal || appraisal.voidedAt) {
+      return NextResponse.json({ error: 'Invalid or expired token' }, { status: 404 });
+    }
     // Ensure a submitted appraisal always has a supervisorEvalToken
-    if (appraisal && sheet.status === 'submitted' && !appraisal.supervisorEvalToken) {
+    if (sheet.status === 'submitted' && !appraisal.supervisorEvalToken) {
       const supToken = randomBytes(16).toString('hex');
       appraisal.supervisorEvalToken = supToken;
       appraisal.supervisorEvalTokenHash = createHash('sha256').update(supToken).digest('hex');

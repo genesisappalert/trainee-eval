@@ -34,7 +34,7 @@ export async function GET(
       .populate('traineeSheetId')
       .populate('supervisorSheetId');
 
-    if (!appraisal) {
+    if (!appraisal || appraisal.voidedAt) {
       return NextResponse.json({ error: 'Appraisal not found' }, { status: 404 });
     }
 
@@ -205,7 +205,7 @@ export async function PUT(
     const { answers } = body;
 
     const appraisal = await Appraisal.findById(appraisalId);
-    if (!appraisal) {
+    if (!appraisal || appraisal.voidedAt) {
       return NextResponse.json({ error: 'Appraisal not found' }, { status: 404 });
     }
 
@@ -295,7 +295,7 @@ export async function POST(
     const safeAnswers = pickAllowedAnswers(body?.answers, SUPERVISOR_ALLOWED_KEYS);
 
     const appraisal = await Appraisal.findById(appraisalId);
-    if (!appraisal) {
+    if (!appraisal || appraisal.voidedAt) {
       return NextResponse.json({ error: 'Appraisal not found' }, { status: 404 });
     }
 

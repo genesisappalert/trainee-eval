@@ -142,6 +142,20 @@ function formatHumanNarrative(
         summary: `HR unlocked self-appraisal form to allow trainee to revise their responses.`,
       };
 
+    case 'appraisal_deleted':
+      return {
+        actionLabel: 'Deleted Response',
+        category: 'appraisal',
+        summary: `Deleted assessment response for ${meta.traineeName || targetName || 'Trainee'} (${meta.traineeStaffId || 'N/A'}). Reason: ${meta.reason || 'Deleted by HR Admin'}.`,
+      };
+
+    case 'appraisals_bulk_deleted':
+      return {
+        actionLabel: 'Bulk Deleted Responses',
+        category: 'appraisal',
+        summary: `Deleted ${meta.count ?? 'multiple'} assessment responses from cycle. Reason: ${meta.reason || 'Batch deleted by HR Admin'}.`,
+      };
+
     case 'trainee_link_reissued':
       return {
         actionLabel: 'Reissued Trainee Link',

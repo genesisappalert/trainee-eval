@@ -28,7 +28,7 @@ export async function POST(request: NextRequest) {
     }
 
     const appraisal = await Appraisal.findById(sheet.appraisalId);
-    if (!appraisal) {
+    if (!appraisal || appraisal.voidedAt) {
       return NextResponse.json({ error: 'Appraisal not found' }, { status: 404 });
     }
 

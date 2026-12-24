@@ -114,7 +114,7 @@ export async function POST(
       }
 
       const appraisal = await Appraisal.findById(sheet.appraisalId);
-      if (!appraisal || appraisal.cycleId.toString() !== cycle._id.toString()) {
+      if (!appraisal || appraisal.voidedAt || appraisal.cycleId.toString() !== cycle._id.toString()) {
         return NextResponse.json({ error: 'Invalid token for this cycle' }, { status: 403 });
       }
 

@@ -2,15 +2,51 @@
 
 import { useMemo, useState } from 'react';
 import Link from 'next/link';
-import { getScoreTextColor, RecommendationBadge, useAnalytics } from '../_components/AnalyticsContext';
+import {
+  getScoreTextColor,
+  RecommendationBadge,
+  TraineeAnalyticalRow,
+  useAnalytics,
+} from '../_components/AnalyticsContext';
 
 export default function AnalyticsTraineesPage() {
-  const { data } = useAnalytics();
+  const { data, reload } = useAnalytics();
 
   const [deptFilter, setDeptFilter] = useState<string>('all');
   const [recFilter, setRecFilter] = useState<string>('all');
   const [search, setSearch] = useState<string>('');
   const [expandedTraineeId, setExpandedTraineeId] = useState<string | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<TraineeAnalyticalRow | null>(null);
+  const [deleteReason, setDeleteReason] = useState('');
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+
+  const handleConfirmDelete = async () => {
+    if (!deleteTarget) return;
+    try {
+      setDeleting(true);
+      setDeleteError(null);
+      const res = await fetch(`/api/appraisals/${deleteTarget._id}`, {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ reason: deleteReason.trim() || undefined }),
+      });
+      const json = (await res.json().catch(() => ({}))) as { error?: string };
+      if (!res.ok) {
+        throw new Error(json.error || 'Failed to delete response');
+      }
+      if (expandedTraineeId === deleteTarget._id) {
+        setExpandedTraineeId(null);
+      }
+      setDeleteTarget(null);
+      setDeleteReason('');
+      reload();
+    } catch (e: unknown) {
+      setDeleteError(e instanceof Error ? e.message : 'Failed to delete response');
+    } finally {
+      setDeleting(false);
+    }
+  };
 
   const traineeRows = useMemo(() => data?.traineeRows ?? [], [data?.traineeRows]);
   const supervisorCompetencies = data?.supervisorCompetencies || [];
@@ -206,17 +242,40 @@ export default function AnalyticsTraineesPage() {
                       <RecommendationBadge rec={row.recommendation} label={row.recommendationLabel} />
                     </td>
                     <td className="no-print" style={{ textAlign: 'right' }} onClick={(e) => e.stopPropagation()}>
-                      <Link
-                        href={`/admin/print/${row._id}`}
-                        className="gh-btn gh-btn-ghost"
-                        style={{ padding: '5px 10px', fontSize: 11, textDecoration: 'none' }}
-                      >
-                        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                          <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
-                          <polyline points="14 2 14 8 20 8" />
-                        </svg>
-                        Official Form
-                      </Link>
+                      <div style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'flex-end', gap: 6 }}>
+                        <Link
+                          href={`/admin/print/${row._id}`}
+                          className="gh-btn gh-btn-ghost"
+                          style={{ padding: '5px 10px', fontSize: 11, textDecoration: 'none' }}
+                        >
+                          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                            <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+                            <polyline points="14 2 14 8 20 8" />
+                          </svg>
+                          Official Form
+                        </Link>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setDeleteError(null);
+                            setDeleteReason('');
+                            setDeleteTarget(row);
+                          }}
+                          title="Delete this response"
+                          className="gh-btn gh-btn-ghost"
+                          style={{
+                            padding: '5px 8px',
+                            fontSize: 11,
+                            color: 'var(--danger)',
+                            borderColor: 'rgba(220, 38, 38, 0.25)',
+                          }}
+                        >
+                          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                            <polyline points="3 6 5 6 21 6" />
+                            <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
+                          </svg>
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 );
@@ -327,6 +386,91 @@ export default function AnalyticsTraineesPage() {
           </tbody>
         </table>
       </div>
+
+      {deleteTarget && (
+        <div
+          className="no-print"
+          style={{
+            position: 'fixed',
+            inset: 0,
+            background: 'rgba(0,0,0,0.55)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            zIndex: 120,
+            padding: 20,
+          }}
+        >
+          <div
+            style={{
+              background: 'var(--bg-card)',
+              color: 'var(--text)',
+              borderRadius: 16,
+              border: '1px solid var(--border)',
+              boxShadow: 'var(--shadow-xl)',
+              maxWidth: 460,
+              width: '100%',
+              padding: 28,
+            }}
+          >
+            <h3 style={{ margin: 0, fontSize: 18, fontWeight: 800, color: 'var(--danger)' }}>
+              Delete Assessment Response
+            </h3>
+            <p style={{ fontSize: 13, color: 'var(--text-muted)', marginTop: 8, lineHeight: 1.5 }}>
+              Delete the response for <strong>{deleteTarget.traineeName || 'this trainee'}</strong> ({deleteTarget.traineeStaffId || 'N/A'})?
+              It will be removed from analytics, cohort exports, tracker, and access links.
+            </p>
+
+            {deleteError && (
+              <div
+                style={{
+                  marginTop: 12,
+                  padding: '8px 12px',
+                  borderRadius: 8,
+                  background: 'var(--danger-dim)',
+                  color: 'var(--danger)',
+                  fontSize: 12,
+                  fontWeight: 600,
+                }}
+              >
+                {deleteError}
+              </div>
+            )}
+
+            <div style={{ marginTop: 16 }}>
+              <label style={{ display: 'block', fontSize: 12, fontWeight: 700, color: 'var(--text-muted)', marginBottom: 6 }}>
+                Reason (Optional):
+              </label>
+              <input
+                type="text"
+                placeholder="e.g. Duplicate submission, test entry..."
+                value={deleteReason}
+                onChange={(e) => setDeleteReason(e.target.value)}
+                className="gh-input"
+              />
+            </div>
+
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, marginTop: 22 }}>
+              <button
+                type="button"
+                onClick={() => setDeleteTarget(null)}
+                className="gh-btn gh-btn-ghost"
+                disabled={deleting}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleConfirmDelete()}
+                className="btn btn-danger"
+                disabled={deleting}
+              >
+                {deleting ? 'Deleting...' : 'Delete Response'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

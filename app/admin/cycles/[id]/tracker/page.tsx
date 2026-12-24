@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useParams } from 'next/navigation';
 import Link from 'next/link';
 
@@ -41,15 +41,67 @@ export default function HrTrackerPage() {
 
   // Modals
   const [selectedRow, setSelectedRow] = useState<TrackerRow | null>(null);
-  const [modalType, setModalType] = useState<'reassign' | 'reopen' | 'reissue' | null>(null);
+  const [modalType, setModalType] = useState<'reassign' | 'reopen' | 'reissue' | 'delete' | 'bulk_delete' | null>(null);
 
   // Modal form states
   const [newSupervisorId, setNewSupervisorId] = useState('');
   const [reassignReason, setReassignReason] = useState('');
   const [reopenTarget, setReopenTarget] = useState<'trainee' | 'supervisor'>('supervisor');
   const [reopenReason, setReopenReason] = useState('');
+  const [deleteReason, setDeleteReason] = useState('');
   const [reissuedUrl, setReissuedUrl] = useState('');
   const [modalSubmitting, setModalSubmitting] = useState(false);
+
+  // 3-dot row action dropdown state
+  const [openMenu, setOpenMenu] = useState<{
+    row: TrackerRow;
+    top: number;
+    right: number;
+    openUp: boolean;
+  } | null>(null);
+  const menuCloseTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const cancelMenuClose = () => {
+    if (menuCloseTimer.current) {
+      clearTimeout(menuCloseTimer.current);
+      menuCloseTimer.current = null;
+    }
+  };
+
+  const scheduleMenuClose = () => {
+    cancelMenuClose();
+    menuCloseTimer.current = setTimeout(() => {
+      setOpenMenu(null);
+    }, 150);
+  };
+
+  const openActionMenuFor = (row: TrackerRow, el: HTMLElement) => {
+    cancelMenuClose();
+    const rect = el.getBoundingClientRect();
+    const openUp = typeof window !== 'undefined' && window.innerHeight - rect.bottom < 270;
+    setOpenMenu({
+      row,
+      top: openUp ? rect.top - 6 : rect.bottom + 6,
+      right: typeof window !== 'undefined' ? Math.max(12, window.innerWidth - rect.right) : 24,
+      openUp,
+    });
+  };
+
+  useEffect(() => {
+    if (!openMenu) return;
+    const close = () => setOpenMenu(null);
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') close();
+    };
+    window.addEventListener('click', close);
+    window.addEventListener('scroll', close, true);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('click', close);
+      window.removeEventListener('scroll', close, true);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [openMenu]);
 
   const fetchTracker = async () => {
     try {
@@ -151,6 +203,59 @@ export default function HrTrackerPage() {
     }
   };
 
+  // Handle Delete Single Response
+  const handleDeleteResponse = async () => {
+    if (!selectedRow) return;
+    try {
+      setModalSubmitting(true);
+      const res = await fetch(`/api/cycles/${id}/tracker`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'delete',
+          appraisalId: selectedRow._id,
+          reason: deleteReason.trim() || undefined,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || 'Failed to delete response');
+      setSelectedIds((prev) => prev.filter((item) => item !== selectedRow._id));
+      setModalType(null);
+      setSelectedRow(null);
+      fetchTracker();
+    } catch (e: any) {
+      alert(e.message);
+    } finally {
+      setModalSubmitting(false);
+    }
+  };
+
+  // Handle Bulk Delete Responses
+  const handleBulkDeleteResponses = async () => {
+    if (selectedIds.length === 0) return;
+    try {
+      setModalSubmitting(true);
+      const res = await fetch(`/api/cycles/${id}/tracker`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'bulk_delete',
+          appraisalIds: selectedIds,
+          reason: deleteReason.trim() || undefined,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || 'Failed to delete selected responses');
+      setSelectedIds([]);
+      setModalType(null);
+      fetchTracker();
+    } catch (e: any) {
+      alert(e.message);
+    } finally {
+      setModalSubmitting(false);
+    }
+  };
+
   // Unique departments for filter dropdown
   const departments = Array.from(new Set(rows.map((r) => r.department).filter(Boolean)));
 
@@ -175,16 +280,24 @@ export default function HrTrackerPage() {
   });
 
   const getStatusBadge = (status: string, flags: string[]) => {
+    const baseStyle = {
+      display: 'inline-block',
+      whiteSpace: 'nowrap' as const,
+      padding: '3px 9px',
+      borderRadius: 10,
+      fontSize: 11,
+      fontWeight: 700,
+    };
     if (flags.includes('needs_reassignment')) {
       return (
-        <span style={{ padding: '3px 8px', borderRadius: 10, fontSize: 11, fontWeight: 700, background: '#fee2e2', color: '#991b1b', border: '1px solid #fecaca' }}>
+        <span style={{ ...baseStyle, background: '#fee2e2', color: '#991b1b', border: '1px solid #fecaca' }}>
           Needs Reassignment
         </span>
       );
     }
     if (flags.includes('unassigned')) {
       return (
-        <span style={{ padding: '3px 8px', borderRadius: 10, fontSize: 11, fontWeight: 700, background: '#fef3c7', color: '#92400e', border: '1px solid #fde68a' }}>
+        <span style={{ ...baseStyle, background: '#fef3c7', color: '#92400e', border: '1px solid #fde68a' }}>
           Unassigned Supervisor
         </span>
       );
@@ -192,37 +305,37 @@ export default function HrTrackerPage() {
     switch (status) {
       case 'awaiting_supervisor':
         return (
-          <span style={{ padding: '3px 8px', borderRadius: 10, fontSize: 11, fontWeight: 700, background: '#fffbeb', color: '#b45309', border: '1px solid #fde68a' }}>
+          <span style={{ ...baseStyle, background: '#fffbeb', color: '#b45309', border: '1px solid #fde68a' }}>
             Awaiting Supervisor
           </span>
         );
       case 'supervisor_draft':
         return (
-          <span style={{ padding: '3px 8px', borderRadius: 10, fontSize: 11, fontWeight: 700, background: '#e0e7ff', color: '#3730a3', border: '1px solid #c7d2fe' }}>
+          <span style={{ ...baseStyle, background: '#e0e7ff', color: '#3730a3', border: '1px solid #c7d2fe' }}>
             Supervisor Draft
           </span>
         );
       case 'complete':
       case 'printed':
         return (
-          <span style={{ padding: '3px 8px', borderRadius: 10, fontSize: 11, fontWeight: 700, background: '#dcfce7', color: '#166534', border: '1px solid #bbf7d0' }}>
+          <span style={{ ...baseStyle, background: '#dcfce7', color: '#166534', border: '1px solid #bbf7d0' }}>
             Complete
           </span>
         );
       case 'reopened':
         return (
-          <span style={{ padding: '3px 8px', borderRadius: 10, fontSize: 11, fontWeight: 700, background: '#fce7f3', color: '#9d174d', border: '1px solid #fbcfe8' }}>
+          <span style={{ ...baseStyle, background: '#fce7f3', color: '#9d174d', border: '1px solid #fbcfe8' }}>
             Reopened
           </span>
         );
       case 'trainee_draft':
         return (
-          <span style={{ padding: '3px 8px', borderRadius: 10, fontSize: 11, fontWeight: 700, background: '#f1f5f9', color: '#475569' }}>
+          <span style={{ ...baseStyle, background: '#f1f5f9', color: '#475569' }}>
             Trainee Draft
           </span>
         );
       default:
-        return <span style={{ fontSize: 11 }}>{status}</span>;
+        return <span style={{ fontSize: 11, whiteSpace: 'nowrap' }}>{status}</span>;
     }
   };
 
@@ -589,110 +702,42 @@ export default function HrTrackerPage() {
                       </div>
                     </td>
                     <td style={{ padding: '14px 16px', textAlign: 'right' }}>
-                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 6 }}>
-                        {/* Printable PDF Link */}
-                        <Link
-                          href={`/admin/print/${row._id}`}
-                          title="Print official PDF"
-                          style={{
-                            padding: '5px 10px',
-                            borderRadius: 6,
-                            background: '#002147',
-                            color: '#fff',
-                            textDecoration: 'none',
-                            fontWeight: 600,
-                            fontSize: 11,
-                          }}
-                        >
-                          Print PDF
-                        </Link>
-
-                        {/* Reassign */}
+                      <div
+                        style={{ display: 'inline-block' }}
+                        onMouseEnter={(e) => openActionMenuFor(row, e.currentTarget)}
+                        onMouseLeave={scheduleMenuClose}
+                        onClick={(e) => e.stopPropagation()}
+                      >
                         <button
-                          onClick={() => {
-                            setSelectedRow(row);
-                            setNewSupervisorId(row.supervisor?._id || '');
-                            setReassignReason('');
-                            setModalType('reassign');
+                          type="button"
+                          aria-label={`Actions for ${row.traineeName}`}
+                          aria-expanded={openMenu?.row._id === row._id}
+                          onClick={(e) => {
+                            if (openMenu?.row._id === row._id) {
+                              setOpenMenu(null);
+                            } else {
+                              openActionMenuFor(row, e.currentTarget);
+                            }
                           }}
                           style={{
-                            padding: '5px 8px',
-                            borderRadius: 6,
-                            background: '#f1f5f9',
-                            border: '1px solid #cbd5e1',
-                            color: '#334155',
+                            width: 34,
+                            height: 34,
+                            borderRadius: 8,
+                            border: `1px solid ${openMenu?.row._id === row._id ? 'var(--accent-border)' : 'var(--border)'}`,
+                            background: openMenu?.row._id === row._id ? 'var(--accent-dim)' : 'var(--bg-3)',
+                            color: openMenu?.row._id === row._id ? 'var(--accent)' : 'var(--text-muted)',
                             cursor: 'pointer',
-                            fontSize: 11,
-                            fontWeight: 600,
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            transition: 'all 0.15s ease',
                           }}
                         >
-                          Reassign
-                        </button>
-
-                        {/* Reopen */}
-                        <button
-                          onClick={() => {
-                            setSelectedRow(row);
-                            setReopenReason('');
-                            setModalType('reopen');
-                          }}
-                          style={{
-                            padding: '5px 8px',
-                            borderRadius: 6,
-                            background: '#f1f5f9',
-                            border: '1px solid #cbd5e1',
-                            color: '#334155',
-                            cursor: 'pointer',
-                            fontSize: 11,
-                            fontWeight: 600,
-                          }}
-                        >
-                          Reopen
-                        </button>
-
-                        {/* Copy Direct Supervisor Evaluation Link */}
-                        {row.supervisorToken && (
-                          <button
-                            onClick={() => {
-                              const supUrl = `${window.location.origin}/s/${row.supervisorToken}`;
-                              navigator.clipboard.writeText(supUrl);
-                              alert(`Copied unique Supervisor Evaluation Link for ${row.traineeName}!\n\n${supUrl}`);
-                            }}
-                            title="Copy unique private link for the supervisor to evaluate this trainee without logging in"
-                            style={{
-                              padding: '5px 8px',
-                              borderRadius: 6,
-                              background: 'var(--accent-dim)',
-                              border: '1px solid var(--accent-border)',
-                              color: 'var(--accent)',
-                              cursor: 'pointer',
-                              fontSize: 11,
-                              fontWeight: 700,
-                            }}
-                          >
-                            🔗 Sup. Link
-                          </button>
-                        )}
-
-                        {/* Reissue Link */}
-                        <button
-                          onClick={() => {
-                            setSelectedRow(row);
-                            setReissuedUrl('');
-                            setModalType('reissue');
-                          }}
-                          style={{
-                            padding: '5px 8px',
-                            borderRadius: 6,
-                            background: '#f1f5f9',
-                            border: '1px solid #cbd5e1',
-                            color: '#334155',
-                            cursor: 'pointer',
-                            fontSize: 11,
-                            fontWeight: 600,
-                          }}
-                        >
-                          Links
+                          <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
+                            <circle cx="12" cy="5" r="2" />
+                            <circle cx="12" cy="12" r="2" />
+                            <circle cx="12" cy="19" r="2" />
+                          </svg>
                         </button>
                       </div>
                     </td>
@@ -703,6 +748,232 @@ export default function HrTrackerPage() {
           </div>
         )}
       </div>
+
+      {/* ROW ACTIONS FLOATING DROPDOWN */}
+      {openMenu && (
+        <div
+          onMouseEnter={cancelMenuClose}
+          onMouseLeave={scheduleMenuClose}
+          onClick={(e) => e.stopPropagation()}
+          style={{
+            position: 'fixed',
+            top: openMenu.top,
+            right: openMenu.right,
+            transform: openMenu.openUp ? 'translateY(-100%)' : 'none',
+            minWidth: 215,
+            background: 'var(--bg-card)',
+            border: '1px solid var(--border)',
+            borderRadius: 12,
+            boxShadow: 'var(--shadow-xl)',
+            padding: 6,
+            zIndex: 95,
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 2,
+          }}
+        >
+          <Link
+            href={`/admin/print/${openMenu.row._id}`}
+            onClick={() => setOpenMenu(null)}
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: 10,
+              padding: '8px 10px',
+              borderRadius: 8,
+              fontSize: 12.5,
+              fontWeight: 600,
+              color: 'var(--text)',
+              textDecoration: 'none',
+            }}
+            onMouseEnter={(e) => (e.currentTarget.style.background = 'var(--bg-3)')}
+            onMouseLeave={(e) => (e.currentTarget.style.background = 'transparent')}
+          >
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+              <polyline points="6 9 6 2 18 2 18 9" />
+              <path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2" />
+              <rect x="6" y="14" width="12" height="8" />
+            </svg>
+            Print Official PDF
+          </Link>
+
+          {openMenu.row.supervisorToken && (
+            <button
+              type="button"
+              onClick={() => {
+                const row = openMenu.row;
+                setOpenMenu(null);
+                const supUrl = `${window.location.origin}/s/${row.supervisorToken}`;
+                navigator.clipboard.writeText(supUrl);
+                alert(`Copied unique Supervisor Evaluation Link for ${row.traineeName}!\n\n${supUrl}`);
+              }}
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: 10,
+                width: '100%',
+                textAlign: 'left',
+                padding: '8px 10px',
+                borderRadius: 8,
+                border: 'none',
+                background: 'transparent',
+                fontSize: 12.5,
+                fontWeight: 600,
+                color: 'var(--accent)',
+                cursor: 'pointer',
+              }}
+              onMouseEnter={(e) => (e.currentTarget.style.background = 'var(--accent-dim)')}
+              onMouseLeave={(e) => (e.currentTarget.style.background = 'transparent')}
+            >
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" />
+                <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" />
+              </svg>
+              Copy Supervisor Link
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={() => {
+              const row = openMenu.row;
+              setOpenMenu(null);
+              setSelectedRow(row);
+              setReissuedUrl('');
+              setModalType('reissue');
+            }}
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: 10,
+              width: '100%',
+              textAlign: 'left',
+              padding: '8px 10px',
+              borderRadius: 8,
+              border: 'none',
+              background: 'transparent',
+              fontSize: 12.5,
+              fontWeight: 500,
+              color: 'var(--text)',
+              cursor: 'pointer',
+            }}
+            onMouseEnter={(e) => (e.currentTarget.style.background = 'var(--bg-3)')}
+            onMouseLeave={(e) => (e.currentTarget.style.background = 'transparent')}
+          >
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+              <polyline points="23 4 23 10 17 10" />
+              <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10" />
+            </svg>
+            Manage &amp; Reissue Links
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              const row = openMenu.row;
+              setOpenMenu(null);
+              setSelectedRow(row);
+              setNewSupervisorId(row.supervisor?._id || '');
+              setReassignReason('');
+              setModalType('reassign');
+            }}
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: 10,
+              width: '100%',
+              textAlign: 'left',
+              padding: '8px 10px',
+              borderRadius: 8,
+              border: 'none',
+              background: 'transparent',
+              fontSize: 12.5,
+              fontWeight: 500,
+              color: 'var(--text)',
+              cursor: 'pointer',
+            }}
+            onMouseEnter={(e) => (e.currentTarget.style.background = 'var(--bg-3)')}
+            onMouseLeave={(e) => (e.currentTarget.style.background = 'transparent')}
+          >
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+              <path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" />
+              <circle cx="8.5" cy="7" r="4" />
+              <polyline points="17 11 19 13 23 9" />
+            </svg>
+            Reassign Supervisor
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              const row = openMenu.row;
+              setOpenMenu(null);
+              setSelectedRow(row);
+              setReopenReason('');
+              setModalType('reopen');
+            }}
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: 10,
+              width: '100%',
+              textAlign: 'left',
+              padding: '8px 10px',
+              borderRadius: 8,
+              border: 'none',
+              background: 'transparent',
+              fontSize: 12.5,
+              fontWeight: 500,
+              color: 'var(--text)',
+              cursor: 'pointer',
+            }}
+            onMouseEnter={(e) => (e.currentTarget.style.background = 'var(--bg-3)')}
+            onMouseLeave={(e) => (e.currentTarget.style.background = 'transparent')}
+          >
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+              <rect x="3" y="11" width="18" height="11" rx="2" ry="2" />
+              <path d="M7 11V7a5 5 0 0 1 9.9-1" />
+            </svg>
+            Reopen Assessment
+          </button>
+
+          <div style={{ height: 1, background: 'var(--border)', margin: '4px 6px' }} />
+
+          <button
+            type="button"
+            onClick={() => {
+              const row = openMenu.row;
+              setOpenMenu(null);
+              setSelectedRow(row);
+              setDeleteReason('');
+              setModalType('delete');
+            }}
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: 10,
+              width: '100%',
+              textAlign: 'left',
+              padding: '8px 10px',
+              borderRadius: 8,
+              border: 'none',
+              background: 'transparent',
+              fontSize: 12.5,
+              fontWeight: 600,
+              color: 'var(--danger)',
+              cursor: 'pointer',
+            }}
+            onMouseEnter={(e) => (e.currentTarget.style.background = 'var(--danger-dim)')}
+            onMouseLeave={(e) => (e.currentTarget.style.background = 'transparent')}
+          >
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+              <polyline points="3 6 5 6 21 6" />
+              <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
+            </svg>
+            Delete Response
+          </button>
+        </div>
+      )}
 
       {/* REASSIGN MODAL */}
       {modalType === 'reassign' && selectedRow && (
@@ -920,6 +1191,101 @@ export default function HrTrackerPage() {
         </div>
       )}
 
+      {/* DELETE SINGLE RESPONSE MODAL */}
+      {modalType === 'delete' && selectedRow && (
+        <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.55)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 110, padding: 20 }}>
+          <div style={{ background: 'var(--bg-card)', color: 'var(--text)', borderRadius: 16, border: '1px solid var(--border)', boxShadow: 'var(--shadow-xl)', maxWidth: 460, width: '100%', padding: 28 }}>
+            <h3 style={{ margin: 0, fontSize: 18, fontWeight: 800, color: 'var(--danger)' }}>
+              Delete Assessment Response
+            </h3>
+            <p style={{ fontSize: 13, color: 'var(--text-muted)', marginTop: 8, lineHeight: 1.5 }}>
+              Are you sure you want to delete the response for <strong>{selectedRow.traineeName || 'this trainee'}</strong> ({selectedRow.traineeStaffId || 'N/A'})?
+            </p>
+            <p style={{ fontSize: 12, color: 'var(--text-dim)', marginTop: 4, lineHeight: 1.45 }}>
+              It will be removed from the Cycle Tracker, Analytics Dashboard, Supervisor Queue, Exports, and its trainee/supervisor access links will stop working.
+            </p>
+
+            <div style={{ marginTop: 16 }}>
+              <label style={{ display: 'block', fontSize: 12, fontWeight: 700, color: 'var(--text-muted)', marginBottom: 6 }}>
+                Reason (Optional):
+              </label>
+              <input
+                type="text"
+                placeholder="e.g. Duplicate submission, test entry..."
+                value={deleteReason}
+                onChange={(e) => setDeleteReason(e.target.value)}
+                className="gh-input"
+              />
+            </div>
+
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, marginTop: 22 }}>
+              <button
+                type="button"
+                onClick={() => setModalType(null)}
+                className="gh-btn gh-btn-ghost"
+                disabled={modalSubmitting}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={handleDeleteResponse}
+                className="btn btn-danger"
+                disabled={modalSubmitting}
+              >
+                {modalSubmitting ? 'Deleting...' : 'Delete Response'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* BULK DELETE RESPONSES MODAL */}
+      {modalType === 'bulk_delete' && selectedIds.length > 0 && (
+        <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.55)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 110, padding: 20 }}>
+          <div style={{ background: 'var(--bg-card)', color: 'var(--text)', borderRadius: 16, border: '1px solid var(--border)', boxShadow: 'var(--shadow-xl)', maxWidth: 460, width: '100%', padding: 28 }}>
+            <h3 style={{ margin: 0, fontSize: 18, fontWeight: 800, color: 'var(--danger)' }}>
+              Delete {selectedIds.length} Selected Response{selectedIds.length === 1 ? '' : 's'}
+            </h3>
+            <p style={{ fontSize: 13, color: 'var(--text-muted)', marginTop: 8, lineHeight: 1.5 }}>
+              This will delete all <strong>{selectedIds.length}</strong> selected response{selectedIds.length === 1 ? '' : 's'} from this cycle, removing them from Analytics, Exports, and active links.
+            </p>
+
+            <div style={{ marginTop: 16 }}>
+              <label style={{ display: 'block', fontSize: 12, fontWeight: 700, color: 'var(--text-muted)', marginBottom: 6 }}>
+                Reason (Optional):
+              </label>
+              <input
+                type="text"
+                placeholder="e.g. Cleanup of duplicate or test entries..."
+                value={deleteReason}
+                onChange={(e) => setDeleteReason(e.target.value)}
+                className="gh-input"
+              />
+            </div>
+
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, marginTop: 22 }}>
+              <button
+                type="button"
+                onClick={() => setModalType(null)}
+                className="gh-btn gh-btn-ghost"
+                disabled={modalSubmitting}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={handleBulkDeleteResponses}
+                className="btn btn-danger"
+                disabled={modalSubmitting}
+              >
+                {modalSubmitting ? 'Deleting...' : `Delete ${selectedIds.length} Response${selectedIds.length === 1 ? '' : 's'}`}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Floating Batch Selection Bar */}
       {selectedIds.length > 0 && (
         <div
@@ -979,6 +1345,27 @@ export default function HrTrackerPage() {
           >
             📦 Export ZIP ({selectedIds.length})
           </a>
+          <button
+            onClick={() => {
+              setDeleteReason('');
+              setModalType('bulk_delete');
+            }}
+            style={{
+              padding: '7px 14px',
+              background: '#dc2626',
+              color: '#fff',
+              border: 'none',
+              borderRadius: 6,
+              fontWeight: 700,
+              fontSize: 12,
+              cursor: 'pointer',
+              display: 'flex',
+              alignItems: 'center',
+              gap: 6,
+            }}
+          >
+            Delete ({selectedIds.length})
+          </button>
           <button
             onClick={() => setSelectedIds([])}
             style={{

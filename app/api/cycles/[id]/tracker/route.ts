@@ -158,17 +158,100 @@ export async function POST(
     }
     const body = await request.json();
     const { action, appraisalId } = body;
+    const actorRole = isSuperAdminRole(caller.roles) ? 'superadmin' : 'hr_admin';
+
+    if (action === 'bulk_delete') {
+      const rawIds = Array.isArray(body.appraisalIds) ? body.appraisalIds : [];
+      const validIds = rawIds.filter((x: unknown) => typeof x === 'string' && mongoose.Types.ObjectId.isValid(x));
+      if (validIds.length === 0) {
+        return NextResponse.json({ error: 'Select at least one valid response to delete.' }, { status: 400 });
+      }
+      const reason = typeof body.reason === 'string' && body.reason.trim()
+        ? body.reason.trim().slice(0, 500)
+        : 'Batch deleted by HR Admin';
+
+      const matching = await Appraisal.find({
+        _id: { $in: validIds },
+        cycleId: id,
+        voidedAt: null,
+      }).select('_id traineeName traineeStaffId');
+
+      if (matching.length === 0) {
+        return NextResponse.json({ error: 'No matching active responses found.' }, { status: 404 });
+      }
+
+      const now = new Date();
+      await Appraisal.updateMany(
+        { _id: { $in: matching.map((m) => m._id) } },
+        {
+          $set: {
+            voidedAt: now,
+            voidReason: reason,
+            supervisorEvalToken: null,
+            supervisorEvalTokenHash: null,
+          },
+        }
+      );
+
+      await AuditLog.create({
+        actorId: caller.userId,
+        actorRole,
+        action: 'appraisals_bulk_deleted',
+        targetType: 'cycle',
+        targetId: id,
+        cycleId: id,
+        metadata: {
+          count: matching.length,
+          reason,
+          traineeStaffIds: matching.map((m) => m.traineeStaffId),
+        },
+      });
+
+      return NextResponse.json({
+        success: true,
+        deletedCount: matching.length,
+        message: `Deleted ${matching.length} response(s).`,
+      });
+    }
 
     if (!appraisalId || !mongoose.Types.ObjectId.isValid(String(appraisalId))) {
       return NextResponse.json({ error: 'Valid appraisalId is required' }, { status: 400 });
     }
 
-    const appraisal = await Appraisal.findOne({ _id: appraisalId, cycleId: id });
+    const appraisal = await Appraisal.findOne({ _id: appraisalId, cycleId: id, voidedAt: null });
     if (!appraisal) {
       return NextResponse.json({ error: 'Appraisal not found' }, { status: 404 });
     }
 
-    const actorRole = isSuperAdminRole(caller.roles) ? 'superadmin' : 'hr_admin';
+    if (action === 'delete') {
+      const reason = typeof body.reason === 'string' && body.reason.trim()
+        ? body.reason.trim().slice(0, 500)
+        : 'Deleted by HR Admin';
+      appraisal.voidedAt = new Date();
+      appraisal.voidReason = reason;
+      appraisal.supervisorEvalToken = null;
+      appraisal.supervisorEvalTokenHash = null;
+      await appraisal.save();
+
+      await AuditLog.create({
+        actorId: caller.userId,
+        actorRole,
+        action: 'appraisal_deleted',
+        targetType: 'appraisal',
+        targetId: appraisal._id.toString(),
+        cycleId: appraisal.cycleId,
+        metadata: {
+          traineeName: appraisal.traineeName,
+          traineeStaffId: appraisal.traineeStaffId,
+          reason,
+        },
+      });
+
+      return NextResponse.json({
+        success: true,
+        message: `Response for ${appraisal.traineeName || appraisal.traineeStaffId} deleted.`,
+      });
+    }
 
     if (action === 'reassign') {
       const { newSupervisorId, reason } = body;
