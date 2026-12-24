@@ -195,9 +195,51 @@ export default function HrTrackerPage() {
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Failed to reissue link');
-      setReissuedUrl(data.resumeUrl);
+      const liveResumeUrl =
+        data.token && cycle?.slug && typeof window !== 'undefined'
+          ? `${window.location.origin}/a/${cycle.slug}#${data.token}`
+          : data.resumeUrl;
+      setReissuedUrl(liveResumeUrl);
     } catch (e: any) {
       alert(e.message);
+    } finally {
+      setModalSubmitting(false);
+    }
+  };
+
+  // Handle Generate / Regenerate Direct Supervisor Link
+  const handleGenerateSupervisorLink = async (targetRow?: TrackerRow, openModalAfter = false) => {
+    const row = targetRow || selectedRow;
+    if (!row) return;
+    try {
+      setModalSubmitting(true);
+      const res = await fetch(`/api/cycles/${id}/tracker`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'reissue_supervisor_link',
+          appraisalId: row._id,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Failed to generate supervisor link');
+      const newToken = data.supervisorToken as string;
+      const updatedRow: TrackerRow = { ...row, supervisorToken: newToken };
+
+      setRows((prev) => prev.map((r) => (r._id === row._id ? { ...r, supervisorToken: newToken } : r)));
+      if (selectedRow?._id === row._id || openModalAfter) {
+        setSelectedRow(updatedRow);
+      }
+      if (openModalAfter) {
+        setReissuedUrl('');
+        setModalType('reissue');
+      }
+      if (typeof window !== 'undefined' && newToken) {
+        const supUrl = `${window.location.origin}/s/${newToken}`;
+        navigator.clipboard?.writeText(supUrl).catch(() => {});
+      }
+    } catch (e: any) {
+      alert(e.message || 'Failed to generate supervisor link');
     } finally {
       setModalSubmitting(false);
     }
@@ -797,7 +839,7 @@ export default function HrTrackerPage() {
             Print Official PDF
           </Link>
 
-          {openMenu.row.supervisorToken && (
+          {openMenu.row.supervisorToken ? (
             <button
               type="button"
               onClick={() => {
@@ -830,6 +872,38 @@ export default function HrTrackerPage() {
                 <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" />
               </svg>
               Copy Supervisor Link
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => {
+                const row = openMenu.row;
+                setOpenMenu(null);
+                void handleGenerateSupervisorLink(row, true);
+              }}
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: 10,
+                width: '100%',
+                textAlign: 'left',
+                padding: '8px 10px',
+                borderRadius: 8,
+                border: 'none',
+                background: 'transparent',
+                fontSize: 12.5,
+                fontWeight: 600,
+                color: 'var(--accent)',
+                cursor: 'pointer',
+              }}
+              onMouseEnter={(e) => (e.currentTarget.style.background = 'var(--accent-dim)')}
+              onMouseLeave={(e) => (e.currentTarget.style.background = 'transparent')}
+            >
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" />
+                <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" />
+              </svg>
+              Generate Supervisor Link
             </button>
           )}
 
@@ -1112,32 +1186,71 @@ export default function HrTrackerPage() {
             </p>
 
             {/* Direct Supervisor Evaluation Link */}
-            {selectedRow.supervisorToken && (
-              <div style={{ marginTop: 18, background: 'var(--accent-dim)', padding: 16, borderRadius: 10, border: '1px solid var(--accent-border)' }}>
-                <div style={{ fontSize: 12, fontWeight: 800, color: 'var(--accent)', marginBottom: 4 }}>
-                  📨 Direct Supervisor Evaluation Link (No Login Required):
-                </div>
-                <p style={{ fontSize: 11, color: 'var(--text-dim)', marginBottom: 8 }}>
-                  Send this link to the trainee&apos;s supervisor so they can evaluate {selectedRow.traineeName} directly:
-                </p>
-                <div style={{ fontSize: 12, wordBreak: 'break-all', fontFamily: 'var(--font-mono)', background: 'var(--bg)', padding: 8, border: '1px solid var(--border)', borderRadius: 6 }}>
-                  {typeof window !== 'undefined' ? window.location.origin : ''}/s/{selectedRow.supervisorToken}
-                </div>
-                <div style={{ display: 'flex', gap: 8, marginTop: 10 }}>
-                  <button
-                    onClick={() => {
-                      const url = `${window.location.origin}/s/${selectedRow.supervisorToken}`;
-                      navigator.clipboard.writeText(url);
-                      alert('Supervisor evaluation link copied to clipboard!');
-                    }}
-                    className="gh-btn gh-btn-primary"
-                    style={{ padding: '6px 14px', fontSize: 12 }}
-                  >
-                    📋 Copy Supervisor Link
-                  </button>
-                </div>
+            <div style={{ marginTop: 18, background: 'var(--accent-dim)', padding: 16, borderRadius: 10, border: '1px solid var(--accent-border)' }}>
+              <div style={{ fontSize: 12, fontWeight: 800, color: 'var(--accent)', marginBottom: 4 }}>
+                Direct Supervisor Evaluation Link (No Login Required)
               </div>
-            )}
+              <p style={{ fontSize: 11, color: 'var(--text-dim)', marginBottom: 8 }}>
+                Send this link to {selectedRow.traineeName}&apos;s supervisor if the trainee left before copying it or needs a fresh link:
+              </p>
+
+              {selectedRow.supervisorToken ? (
+                <>
+                  <div style={{ fontSize: 12, wordBreak: 'break-all', fontFamily: 'var(--font-mono)', background: 'var(--bg)', padding: 8, border: '1px solid var(--border)', borderRadius: 6 }}>
+                    {typeof window !== 'undefined' ? window.location.origin : ''}/s/{selectedRow.supervisorToken}
+                  </div>
+                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 10 }}>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const url = `${window.location.origin}/s/${selectedRow.supervisorToken}`;
+                        navigator.clipboard.writeText(url);
+                        alert('Supervisor evaluation link copied to clipboard!');
+                      }}
+                      className="gh-btn gh-btn-primary"
+                      style={{ padding: '6px 14px', fontSize: 12 }}
+                    >
+                      Copy Supervisor Link
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const url = `${window.location.origin}/s/${selectedRow.supervisorToken}`;
+                        const msg = `Genesis Group MTP Assessment: Please complete the supervisor evaluation for ${selectedRow.traineeName} (${selectedRow.traineeStaffId}) using this private link: ${url}`;
+                        navigator.clipboard.writeText(msg);
+                        alert('Invite message copied to clipboard!');
+                      }}
+                      className="gh-btn gh-btn-ghost"
+                      style={{ padding: '6px 12px', fontSize: 12, background: 'var(--bg)' }}
+                    >
+                      Copy Invite Message
+                    </button>
+                    <button
+                      type="button"
+                      disabled={modalSubmitting}
+                      onClick={() => {
+                        if (!confirm(`Generate a new supervisor evaluation link for ${selectedRow.traineeName}? Any previous supervisor link for this appraisal will stop working.`)) return;
+                        void handleGenerateSupervisorLink(selectedRow);
+                      }}
+                      className="gh-btn gh-btn-ghost"
+                      style={{ padding: '6px 12px', fontSize: 12, background: 'var(--bg)' }}
+                    >
+                      {modalSubmitting ? 'Generating...' : 'Regenerate Link'}
+                    </button>
+                  </div>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  disabled={modalSubmitting}
+                  onClick={() => void handleGenerateSupervisorLink(selectedRow)}
+                  className="gh-btn gh-btn-primary"
+                  style={{ padding: '8px 16px', fontSize: 12 }}
+                >
+                  {modalSubmitting ? 'Generating...' : 'Generate Supervisor Link'}
+                </button>
+              )}
+            </div>
 
             {/* Trainee Link Reissue */}
             {reissuedUrl ? (
